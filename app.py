@@ -1,363 +1,350 @@
-from flask import Flask, render_template, jsonify, request
-import requests
-from requests.exceptions import Timeout, ConnectionError, HTTPError
-from bs4 import BeautifulSoup
-import sqlite3
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-import re
-import time
-import logging
-from apscheduler.schedulers.background import BackgroundScheduler
+"""Marine Buoy Tracker: Port of Napier buoys, wind and tide, with spot alerts."""
 import atexit
+import logging
+import math
 import os
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
-)
+from apscheduler.schedulers.background import BackgroundScheduler
+from flask import Flask, jsonify, render_template
+
+import alerts
+import config
+import forecast
+import rules
+import scraper
+import tides
+from storage import make_store, BUOY_FIELDS
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s',
+                    datefmt='%Y-%m-%d %H:%M:%S')
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
-DATABASE = 'marine_data.db'
-TARGET_URL = os.environ.get(
-    'WITSWAP_TARGET_URL',
-    'https://ponlapp.napierport.co.nz/witswap/(S(ex0x45wlnknfzxkdhdi1nbzr))/MobileWebForm1.aspx'
-)
 NZ_TZ = ZoneInfo('Pacific/Auckland')
+store = make_store()
 
-# Scraper status tracking
-scraper_status = {
-    'last_success': None,
-    'last_attempt': None,
-    'last_error': None,
-    'consecutive_errors': 0,
-    'total_fetches': 0,
-    'total_errors': 0,
-}
+status = {'last_success': None, 'last_attempt': None, 'consecutive_errors': 0,
+          'total_fetches': 0, 'total_errors': 0, 'last_forecast': None}
+forecast_cache = []          # rows with aware datetimes, refreshed hourly
 
 
-def init_db():
-    """Initialize the database with the marine_data table"""
-    conn = sqlite3.connect(DATABASE)
-    c = conn.cursor()
-    c.execute('''CREATE TABLE IF NOT EXISTS marine_data
-                 (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  timestamp TEXT,
-                  buoy_id TEXT,
-                  spur_speed REAL,
-                  spur_direction REAL,
-                  spur_gust REAL,
-                  clarke_speed REAL,
-                  clarke_direction REAL,
-                  clarke_gust REAL,
-                  tide_height REAL,
-                  wave_height REAL,
-                  wave_direction REAL,
-                  peak_period REAL,
-                  w1 REAL,
-                  w6m REAL,
-                  recorded_at TEXT)''')
-    conn.commit()
-    conn.close()
+def now_nz():
+    return datetime.now(NZ_TZ)
 
 
-def extract_number(text):
-    """Extract number from text, return None if not found"""
-    if not text:
+def iso_utc(dt):
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+def parse_ts(s):
+    return datetime.fromisoformat(s.replace('Z', '+00:00')).astimezone(NZ_TZ)
+
+
+def hour_label(dt):
+    h = dt.hour % 12 or 12
+    return f"{h}{'am' if dt.hour < 12 else 'pm'}"
+
+
+# ── Helpers for smoothing ────────────────────────────────────────────────────
+
+def circ_mean(values):
+    vals = [v for v in values if v is not None]
+    if not vals:
         return None
-    match = re.search(r'[-+]?\d*\.?\d+', text.strip())
-    return float(match.group()) if match else None
+    s = sum(math.sin(math.radians(v)) for v in vals)
+    c = sum(math.cos(math.radians(v)) for v in vals)
+    return round(math.degrees(math.atan2(s, c)) % 360, 1)
 
 
-def scrape_data():
-    """Scrape data from the target webpage with retry logic"""
-    max_attempts = 3
-    retry_delay = 5
-
-    for attempt in range(1, max_attempts + 1):
-        try:
-            response = requests.get(TARGET_URL, timeout=10)
-            response.raise_for_status()
-            soup = BeautifulSoup(response.content, 'html.parser')
-
-            data = {}
-            list_items = soup.find_all('li')
-
-            if not list_items:
-                logger.warning("No <li> elements found on page (attempt %d/%d)", attempt, max_attempts)
-                if attempt < max_attempts:
-                    time.sleep(retry_delay)
-                    continue
-                return None
-
-            for item in list_items:
-                text = item.get_text(strip=True)
-
-                if ':' in text:
-                    label, value = text.split(':', 1)
-                    label = label.strip()
-                    value = value.strip()
-
-                    if 'Date' in label:
-                        data['date'] = value
-                    elif 'Time' in label:
-                        data['time'] = value
-                    elif 'Buoy ID' in label:
-                        data['buoy_id'] = value
-                    elif 'Wind Speed (Spur)' in label:
-                        data['spur_speed'] = extract_number(value)
-                    elif 'Wind Direct (Spur)' in label:
-                        data['spur_direction'] = extract_number(value)
-                    elif 'Max Gust (Spur)' in label:
-                        data['spur_gust'] = extract_number(value)
-                    elif 'Wind Speed (Clarke' in label:
-                        data['clarke_speed'] = extract_number(value)
-                    elif 'Wind Direct (Clarke' in label:
-                        data['clarke_direction'] = extract_number(value)
-                    elif 'Max Gust (Clarke' in label:
-                        data['clarke_gust'] = extract_number(value)
-                    elif 'Tide Height' in label:
-                        data['tide_height'] = extract_number(value)
-                    elif 'Sig Wave' in label:
-                        data['wave_height'] = extract_number(value)
-                    elif 'Mean Direct' in label:
-                        data['wave_direction'] = extract_number(value)
-                    elif 'Peak Period' in label:
-                        data['peak_period'] = extract_number(value)
-                    elif 'Infragravity W1' in label:
-                        data['w1'] = extract_number(value)
-                    elif 'Infragravity W6M' in label:
-                        data['w6m'] = extract_number(value)
-
-            if 'date' in data and 'time' in data:
-                data['timestamp'] = f"{data['date']} {data['time']}"
-
-            data['recorded_at'] = datetime.now(NZ_TZ).isoformat()
-
-            logger.info("Scraped data successfully: %s", data.get('timestamp', 'no timestamp'))
-            return data
-
-        except (Timeout, ConnectionError) as e:
-            logger.warning("Network error on attempt %d/%d: %s", attempt, max_attempts, e)
-            if attempt < max_attempts:
-                time.sleep(retry_delay)
-                continue
-            return None
-        except HTTPError as e:
-            logger.warning("HTTP error on attempt %d/%d: %s", attempt, max_attempts, e)
-            if attempt < max_attempts:
-                time.sleep(retry_delay)
-                continue
-            return None
-        except Exception as e:
-            logger.error("Unexpected error scraping data: %s", e)
-            return None
-
-    return None
+def mean(values):
+    vals = [v for v in values if v is not None]
+    return round(sum(vals) / len(vals), 2) if vals else None
 
 
-def save_data(data):
-    """Save scraped data to the database"""
-    if not data:
-        return False
+def rolling(rows, window_minutes, fields, dir_fields=(), max_fields=()):
+    """Centred time-window rolling average. Directions use a circular mean, gusts a max."""
+    out = []
+    half = timedelta(minutes=window_minutes / 2)
+    times = [r['_t'] for r in rows]
+    lo = 0
+    for i, r in enumerate(rows):
+        while times[lo] < times[i] - half:
+            lo += 1
+        hi = i
+        while hi + 1 < len(rows) and times[hi + 1] <= times[i] + half:
+            hi += 1
+        win = rows[lo:hi + 1]
+        item = {'t': r['_t'].isoformat()}
+        for f in fields:
+            item[f] = mean(w.get(f) for w in win)
+        for f in dir_fields:
+            item[f] = circ_mean(w.get(f) for w in win)
+        for f in max_fields:
+            vals = [w.get(f) for w in win if w.get(f) is not None]
+            item[f] = max(vals) if vals else None
+        out.append(item)
+    return out
 
-    conn = sqlite3.connect(DATABASE)
-    c = conn.cursor()
-    c.execute('''INSERT INTO marine_data
-                 (timestamp, buoy_id, spur_speed, spur_direction, spur_gust,
-                  clarke_speed, clarke_direction, clarke_gust, tide_height,
-                  wave_height, wave_direction, peak_period, w1, w6m, recorded_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-              (data.get('timestamp'), data.get('buoy_id'),
-               data.get('spur_speed'), data.get('spur_direction'), data.get('spur_gust'),
-               data.get('clarke_speed'), data.get('clarke_direction'), data.get('clarke_gust'),
-               data.get('tide_height'), data.get('wave_height'), data.get('wave_direction'),
-               data.get('peak_period'), data.get('w1'), data.get('w6m'),
-               data.get('recorded_at')))
-    conn.commit()
-    conn.close()
-    return True
+
+def with_gaps(series, max_gap_minutes):
+    """Insert a null point where data is missing so the chart line breaks instead of bridging."""
+    out, prev = [], None
+    for p in series:
+        t = datetime.fromisoformat(p['t'])
+        if prev and (t - prev).total_seconds() > max_gap_minutes * 60:
+            out.append({'t': (prev + timedelta(minutes=1)).isoformat(), 'gap': True})
+        out.append(p)
+        prev = t
+    return out
 
 
-def cleanup_old_data():
-    """Remove data older than 2 days"""
+# ── Jobs ─────────────────────────────────────────────────────────────────────
+
+def poll():
+    status['last_attempt'] = now_nz().isoformat()
+    status['total_fetches'] += 1
     try:
-        cutoff_time = (datetime.now(NZ_TZ) - timedelta(days=2)).isoformat()
-        conn = sqlite3.connect(DATABASE)
-        c = conn.cursor()
-        c.execute('DELETE FROM marine_data WHERE recorded_at < ?', (cutoff_time,))
-        deleted = c.rowcount
-        conn.commit()
-        conn.close()
-        logger.info("Cleaned up %d old records (older than 2 days)", deleted)
-        return deleted
+        data = scraper.fetch()
+        if not data:
+            raise RuntimeError('no data from port page')
+        observed = iso_utc(data['observed_at'])
+        fetched = iso_utc(now_nz())
+        store.save_station({'observed_at': observed, 'fetched_at': fetched, **data['station']})
+        for buoy_id, vals in data['buoys'].items():
+            last = store.last_buoy(buoy_id)
+            if last and all(last.get(f) == vals.get(f) for f in BUOY_FIELDS):
+                continue  # buoy hasn't reported anything new
+            store.save_buoy({'buoy_id': buoy_id, 'observed_at': observed,
+                             'fetched_at': fetched, **vals})
+        status['last_success'] = now_nz().isoformat()
+        status['consecutive_errors'] = 0
     except Exception as e:
-        logger.error("Error cleaning up old data: %s", e)
-        return 0
+        status['consecutive_errors'] += 1
+        status['total_errors'] += 1
+        logger.warning('Poll failed: %s', e)
+        return
+    try:
+        check_alerts()
+    except Exception as e:
+        logger.warning('Alert check failed: %s', e)
 
 
-def scheduled_fetch():
-    """Scheduled task to fetch data automatically"""
-    scraper_status['last_attempt'] = datetime.now(NZ_TZ).isoformat()
-    scraper_status['total_fetches'] += 1
+def refresh_forecast():
+    global forecast_cache
+    try:
+        rows = forecast.fetch()
+    except Exception as e:
+        logger.warning('Forecast fetch failed: %s', e)
+        return
+    forecast_cache = rows
+    status['last_forecast'] = now_nz().isoformat()
+    issued = now_nz().date().isoformat()
+    try:
+        store.save_forecast([{**r, 'valid_time': iso_utc(r['valid_time']), 'issued_on': issued}
+                             for r in rows])
+    except Exception as e:
+        logger.warning('Forecast save failed: %s', e)
 
-    data = scrape_data()
-    if data and save_data(data):
-        scraper_status['last_success'] = datetime.now(NZ_TZ).isoformat()
-        scraper_status['consecutive_errors'] = 0
-        scraper_status['last_error'] = None
-        logger.info("Data saved successfully")
-    else:
-        scraper_status['consecutive_errors'] += 1
-        scraper_status['total_errors'] += 1
-        scraper_status['last_error'] = datetime.now(NZ_TZ).isoformat()
-        logger.warning("Failed to fetch/save data (consecutive errors: %d)", scraper_status['consecutive_errors'])
 
+# ── Live conditions + spots ──────────────────────────────────────────────────
+
+def live_conditions():
+    t = now_nz()
+    station = store.station_since(t - timedelta(minutes=30))
+    buoys = store.buoys_since(t - timedelta(hours=6))
+    recent = [r for r in station if parse_ts(r['observed_at']) >= t - timedelta(minutes=20)]
+    by_buoy, rows_by_buoy = {}, {}
+    for r in buoys:
+        by_buoy[r['buoy_id']] = r
+        rows_by_buoy.setdefault(r['buoy_id'], []).append(r)
+
+    # The buoys' peak period flips between the ground swell (e.g. 14 s from E) and the
+    # wind chop on top of it (3 s from NW). For the spot calls we want the swell, so use
+    # the most recent long-period reading from the last 90 min, on whichever buoy shows it.
+    swell = None
+    for bid, rows in rows_by_buoy.items():
+        latest = rows[-1]
+        cutoff = parse_ts(latest['observed_at']) - timedelta(minutes=90)
+        long_p = [r for r in rows if parse_ts(r['observed_at']) >= cutoff
+                  and (r.get('peak_period') or 0) >= config.SWELL_MIN_PERIOD]
+        pick = long_p[-1] if long_p else latest
+        cand = {'buoy_id': bid, 'height': latest['wave_height'], 'period': pick['peak_period'],
+                'direction': pick['wave_direction'], 'observed_at': pick['observed_at']}
+        if parse_ts(latest['observed_at']) < t - timedelta(hours=3):
+            continue
+        if not swell or (cand['period'] or 0) > (swell['period'] or 0) or (
+                bid == config.PRIMARY_BUOY and cand['period'] == swell['period']):
+            swell = cand
+    source = None
+    if swell:
+        meta = config.BUOYS.get(swell['buoy_id'], {'label': swell['buoy_id']})
+        source = (f"{meta['label']} ({swell['buoy_id']}): {swell['period']:.1f} s from "
+                  f"{rules.compass(swell['direction'])}, {swell['height']:.2f} m")
+    return {
+        'time': t,
+        'station': station[-1] if station else None,
+        'buoys': by_buoy,
+        'source': source,
+        'eval': {
+            'height': swell and swell['height'],
+            'period': swell and swell['period'],
+            'direction': swell and swell['direction'],
+            'wind_speed': mean(r.get('clarke_speed') for r in recent),
+            'wind_direction': circ_mean(r.get('clarke_direction') for r in recent),
+        },
+    }
+
+
+def spots_now(live=None):
+    live = live or live_conditions()
+    out = []
+    start = now_nz().replace(minute=0, second=0, microsecond=0)
+    for spot in config.SPOTS:
+        res = rules.evaluate(spot, live['eval'], live['time'])
+        out.append({'id': spot['id'], 'name': spot['name'], 'note': spot['note'],
+                    **res, 'windows': rules.windows(spot, forecast_cache, start,
+                                                    config.FORECAST_HOURS)})
+    return out
+
+
+def check_alerts():
+    t = now_nz()
+    for spot in spots_now():
+        prev = store.get_spot_state(spot['id'])
+        prev_status = prev['status'] if prev else None
+        since = prev['since'] if prev and prev_status == spot['status'] else iso_utc(t)
+        last_alert = prev.get('last_alert_at') if prev else None
+        if spot['status'] == 'cooking':
+            settled = (t - parse_ts(since)) >= timedelta(minutes=config.POLL_MINUTES * 1.5)
+            cooled = not last_alert or (t - parse_ts(last_alert)) >= timedelta(
+                hours=config.ALERT_COOLDOWN_HOURS)
+            if settled and cooled:
+                detail = ', '.join(c['detail'] for c in spot['checks'])
+                if alerts.send(f"{spot['name']} could be cooking", detail,
+                               priority='high', tags='ocean,surfer'):
+                    last_alert = iso_utc(t)
+        store.set_spot_state(spot['id'], spot['status'], since, last_alert)
+
+
+def morning_digest():
+    today = now_nz().date()
+    lines = []
+    for spot in spots_now():
+        for w in spot['windows']:
+            ws, we = datetime.fromisoformat(w['start']), datetime.fromisoformat(w['end'])
+            if ws.date() == today and w['status'] == 'cooking':
+                lines.append(f"{spot['name']}: {hour_label(ws)} to {hour_label(we)}, "
+                             f"{w['swell']:.1f} m @ {w['period']:.0f} s, {w['wind']}")
+    if lines:
+        alerts.send('Today looks good', '\n'.join(lines), tags='sunrise,ocean')
+
+
+# ── Routes ───────────────────────────────────────────────────────────────────
 
 @app.route('/')
 def index():
-    """Render the main page"""
     return render_template('index.html')
 
 
-@app.route('/api/fetch', methods=['POST'])
-def fetch_data():
-    """API endpoint to manually fetch and store data"""
-    data = scrape_data()
-    if data and save_data(data):
-        scraper_status['last_success'] = datetime.now(NZ_TZ).isoformat()
-        scraper_status['consecutive_errors'] = 0
-        return jsonify({'success': True, 'data': data})
-    return jsonify({'success': False, 'error': 'Failed to fetch data'}), 500
-
-
-@app.route('/api/data')
-def get_data():
-    """API endpoint to retrieve historical data"""
-    limit = request.args.get('limit', 100, type=int)
-
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
-    c = conn.cursor()
-    c.execute('SELECT * FROM marine_data ORDER BY id DESC LIMIT ?', (limit,))
-    rows = c.fetchall()
-    conn.close()
-
-    data = []
-    for row in rows:
-        data.append(dict(row))
-
-    return jsonify(data[::-1])  # Reverse to get chronological order
-
-
-@app.route('/api/data/averaged')
-def get_averaged_data():
-    """API endpoint to retrieve 10-minute averaged data with max envelope"""
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
-    c = conn.cursor()
-    c.execute('SELECT * FROM marine_data ORDER BY id ASC')
-    rows = [dict(r) for r in c.fetchall()]
-    conn.close()
-
-    if not rows:
-        return jsonify([])
-
-    # Group into 10-minute buckets based on recorded_at
-    buckets = {}
-    for row in rows:
-        ra = row.get('recorded_at', '')
-        try:
-            dt = datetime.fromisoformat(ra)
-        except (ValueError, TypeError):
-            continue
-        # Round down to nearest 10 minutes
-        bucket_key = dt.replace(minute=(dt.minute // 10) * 10, second=0, microsecond=0).isoformat()
-        buckets.setdefault(bucket_key, []).append(row)
-
-    numeric_fields = [
-        'spur_speed', 'spur_direction', 'spur_gust',
-        'clarke_speed', 'clarke_direction', 'clarke_gust',
-        'tide_height', 'wave_height', 'wave_direction', 'peak_period',
-        'w1', 'w6m'
-    ]
-
-    result = []
-    for bucket_key in sorted(buckets.keys()):
-        group = buckets[bucket_key]
-        entry = {'bucket': bucket_key}
-        # Carry forward the timestamp from the last row in the bucket for label display
-        entry['timestamp'] = group[-1].get('timestamp', '')
-        entry['recorded_at'] = bucket_key
-
-        for field in numeric_fields:
-            values = [r[field] for r in group if r.get(field) is not None]
-            if values:
-                entry[f'{field}_avg'] = round(sum(values) / len(values), 2)
-                entry[f'{field}_max'] = round(max(values), 2)
-            else:
-                entry[f'{field}_avg'] = None
-                entry[f'{field}_max'] = None
-
-        result.append(entry)
-
-    return jsonify(result)
-
-
-@app.route('/api/latest')
-def get_latest():
-    """API endpoint to get the most recent data point"""
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
-    c = conn.cursor()
-    c.execute('SELECT * FROM marine_data ORDER BY id DESC LIMIT 1')
-    row = c.fetchone()
-    conn.close()
-
-    if row:
-        return jsonify(dict(row))
-    return jsonify(None)
-
-
-@app.route('/api/status')
-def get_status():
-    """API endpoint to get scraper health status"""
-    health = 'healthy'
-    if scraper_status['consecutive_errors'] >= 5:
-        health = 'unhealthy'
-    elif scraper_status['consecutive_errors'] >= 2:
-        health = 'degraded'
-
+@app.route('/api/dashboard')
+def dashboard():
+    t = now_nz()
+    live = live_conditions()
+    buoys = {}
+    for bid, meta in config.BUOYS.items():
+        r = live['buoys'].get(bid)
+        buoys[bid] = {**meta, 'id': bid, 'primary': bid == config.PRIMARY_BUOY,
+                      'latest': r and {**r, 'compass': rules.compass(r.get('wave_direction'))}}
+    st = live['station']
     return jsonify({
-        'health': health,
-        'last_success': scraper_status['last_success'],
-        'last_attempt': scraper_status['last_attempt'],
-        'last_error': scraper_status['last_error'],
-        'consecutive_errors': scraper_status['consecutive_errors'],
-        'total_fetches': scraper_status['total_fetches'],
-        'total_errors': scraper_status['total_errors'],
+        'now': t.isoformat(),
+        'station': st and {**st, 'clarke_compass': rules.compass(st.get('clarke_direction')),
+                           'spur_compass': rules.compass(st.get('spur_direction'))},
+        'buoys': buoys,
+        'tide': tides.state_at(t),
+        'tide_events': tides.events_between(t - timedelta(hours=1), t + timedelta(hours=26)),
+        'spots': spots_now(live),
+        'swell_source': live['source'],
+        'config': {
+            'swell_min_period': config.SWELL_MIN_PERIOD,
+            'offshore_wind': config.OFFSHORE_WIND, 'light_wind': config.LIGHT_WIND_KN,
+            'swell_dir': config.SPOTS[0]['swell_dir'], 'min_period': config.SPOTS[0]['min_period'],
+            'history_hours': config.HISTORY_HOURS, 'forecast_hours': config.FORECAST_HOURS,
+            'poll_minutes': config.POLL_MINUTES, 'primary_buoy': config.PRIMARY_BUOY,
+            'forecast_period_factor': config.FORECAST_PERIOD_FACTOR,
+        },
+        'status': {**status, 'storage': store.name},
     })
 
 
-# Initialize database and scheduler at module level so gunicorn picks them up
-init_db()
+@app.route('/api/history')
+def history():
+    t = now_nz()
+    since = t - timedelta(hours=config.HISTORY_HOURS)
+    station = store.station_since(since)
+    for r in station:
+        r['_t'] = parse_ts(r['observed_at'])
+    wind = rolling(station, 20, ['clarke_speed', 'spur_speed', 'tide_height',
+                                 'clarke_gust', 'spur_gust'],
+                   dir_fields=['clarke_direction', 'spur_direction'])
 
-scheduler = BackgroundScheduler()
-scheduler.add_job(func=scheduled_fetch, trigger="interval", minutes=2, id='fetch_data')
-scheduler.add_job(func=cleanup_old_data, trigger="interval", hours=1, id='cleanup_data')
-scheduler.start()
-logger.info("Scheduler started: fetching every 2 min, cleanup every 1 hr")
+    buoy_series = {}
+    for r in store.buoys_since(since):
+        r['_t'] = parse_ts(r['observed_at'])
+        buoy_series.setdefault(r['buoy_id'], []).append(r)
+    # Height changes smoothly, so smooth it. Period and direction flip between swell and
+    # wind chop, so averaging them would invent values: send the raw readings instead.
+    buoys = {bid: with_gaps(rolling(rows, 60, ['wave_height']), 120)
+             for bid, rows in buoy_series.items()}
+    buoy_raw = {bid: [{'t': r['_t'].isoformat(), 'peak_period': r['peak_period'],
+                       'wave_direction': r['wave_direction'], 'wave_height': r['wave_height']}
+                      for r in rows] for bid, rows in buoy_series.items()}
 
-# Fetch initial data
-logger.info("Fetching initial data...")
-scheduled_fetch()
+    fc = [{**r, 'valid_time': parse_ts(r['valid_time']).isoformat()}
+          for r in store.forecast_between(since, t + timedelta(hours=config.FORECAST_HOURS))]
+    if not fc and forecast_cache:
+        fc = [{**r, 'valid_time': r['valid_time'].isoformat()} for r in forecast_cache]
 
-atexit.register(lambda: scheduler.shutdown())
+    return jsonify({
+        'now': t.isoformat(),
+        'start': since.isoformat(),
+        'end': (t + timedelta(hours=24)).isoformat(),
+        'wind': with_gaps(wind, 30),
+        'buoys': buoys,
+        'buoy_raw': buoy_raw,
+        'forecast': fc,
+        'tide_curve': tides.curve(since, t + timedelta(hours=24)),
+        'tide_events': tides.events_between(since, t + timedelta(hours=24)),
+    })
+
+
+@app.route('/api/status')
+def api_status():
+    health = 'healthy'
+    if status['consecutive_errors'] >= 5:
+        health = 'unhealthy'
+    elif status['consecutive_errors'] >= 2:
+        health = 'degraded'
+    return jsonify({'health': health, 'storage': store.name, **status})
+
+
+# ── Start ────────────────────────────────────────────────────────────────────
+
+if os.environ.get('RUN_SCHEDULER', 'true').lower() == 'true':
+    scheduler = BackgroundScheduler(timezone=NZ_TZ, job_defaults={'coalesce': True,
+                                                                  'max_instances': 1})
+    scheduler.add_job(poll, 'interval', minutes=config.POLL_MINUTES, id='poll')
+    scheduler.add_job(refresh_forecast, 'interval', hours=1, id='forecast')
+    scheduler.add_job(store.cleanup, 'interval', hours=6, id='cleanup')
+    scheduler.add_job(morning_digest, 'cron', hour=config.DIGEST_HOUR, minute=0, id='digest')
+    scheduler.start()
+    atexit.register(lambda: scheduler.shutdown(wait=False))
+    logger.info('Scheduler: poll every %d min, forecast hourly', config.POLL_MINUTES)
+    refresh_forecast()
+    poll()
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
-    debug = os.environ.get('DEBUG', 'False').lower() == 'true'
-    app.run(debug=debug, host='0.0.0.0', port=port, use_reloader=False)
+    app.run(host='0.0.0.0', port=port, debug=False, use_reloader=False)

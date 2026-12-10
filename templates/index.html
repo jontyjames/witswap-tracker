@@ -1,791 +1,370 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Witswap Marine Data Tracker</title>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3"></script>
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Napier Buoys · Swell, Wind, Tide</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js"></script>
+<style>
+  :root {
+    --bg: #07131f; --panel: #0d1f30; --panel-2: #12293e; --line: #1d3a55;
+    --text: #e6f1f8; --muted: #8aa4b8; --faint: #4d6a82;
+    --good: #48bb78; --maybe: #ecc94b; --no: #4d6a82; --bad: #f56565;
+    --a: #4fd1c5; --b: #f6ad55; --wind: #90cdf4; --tide: #63b3ed; --fc: #cbd5e0;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 18px 16px 60px; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  h1 { font-size: 22px; font-weight: 650; letter-spacing: .2px; }
+  h1 small { display: block; font-size: 13px; color: var(--muted); font-weight: 400; margin-top: 2px; }
+  .status { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 8px var(--good); }
+  .dot.degraded { background: var(--maybe); box-shadow: 0 0 8px var(--maybe); }
+  .dot.unhealthy { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); font-weight: 600; margin: 26px 0 10px; }
 
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(160deg, #0a1628 0%, #0f2440 50%, #0a1628 100%);
-            color: #e0e7ef;
-            min-height: 100vh;
-            padding: 20px;
-        }
+  /* Spots */
+  .spots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  .spot { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; border-left: 4px solid var(--no); }
+  .spot.cooking { border-left-color: var(--good); background: linear-gradient(90deg, rgba(72,187,120,.10), var(--panel) 45%); }
+  .spot.maybe { border-left-color: var(--maybe); }
+  .spot-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .spot-name { font-size: 17px; font-weight: 650; }
+  .pill { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; text-transform: uppercase; letter-spacing: .6px; }
+  .pill.cooking { background: var(--good); color: #062b16; }
+  .pill.maybe { background: var(--maybe); color: #3a2c00; }
+  .pill.no { background: var(--panel-2); color: var(--muted); }
+  .spot-note { color: var(--muted); font-size: 13px; margin: 4px 0 10px; }
+  .checks { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 13.5px; }
+  .checks .k { color: var(--muted); }
+  .ok::before { content: "✓ "; color: var(--good); font-weight: 700; }
+  .nok::before { content: "✗ "; color: var(--bad); font-weight: 700; }
+  .windows { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .win { font-size: 12.5px; padding: 3px 9px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); }
+  .win.cooking { border-color: var(--good); color: #c6f6d5; }
+  .win.maybe { border-color: rgba(236,201,75,.5); color: #faf089; }
+  .win-none { font-size: 12.5px; color: var(--faint); }
 
-        .container {
-            max-width: 1400px;
-            margin: 0 auto;
-        }
+  /* Now cards */
+  .now { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; position: relative; }
+  .card .label { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .tag { font-size: 10.5px; border: 1px solid var(--line); color: var(--muted); padding: 0 6px; border-radius: 6px; }
+  .big { font-size: 30px; font-weight: 650; margin-top: 4px; display: flex; align-items: baseline; gap: 6px; }
+  .big small { font-size: 15px; color: var(--muted); font-weight: 500; }
+  .sub { color: var(--muted); font-size: 13.5px; margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .arrow { display: inline-block; width: 18px; height: 18px; transition: transform .4s; }
+  .age { margin-left: auto; font-size: 11px; color: var(--faint); white-space: nowrap; }
+  .source { color: var(--muted); font-size: 13px; margin: -4px 0 10px; }
+  .source b { color: var(--text); font-weight: 600; }
 
-        h1 {
-            text-align: center;
-            margin-bottom: 24px;
-            font-size: 2.2em;
-            font-weight: 300;
-            color: #e0e7ef;
-            letter-spacing: 1px;
-        }
-
-        h1 .accent {
-            color: #00bcd4;
-        }
-
-        /* Controls bar */
-        .controls {
-            background: rgba(15, 30, 55, 0.85);
-            border: 1px solid rgba(0, 188, 212, 0.15);
-            padding: 16px 20px;
-            border-radius: 10px;
-            margin-bottom: 20px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 16px;
-            flex-wrap: wrap;
-        }
-
-        .controls-left {
-            display: flex;
-            align-items: center;
-            gap: 16px;
-        }
-
-        .controls-right {
-            display: flex;
-            align-items: center;
-            gap: 20px;
-        }
-
-        .btn {
-            background: rgba(0, 188, 212, 0.15);
-            color: #00bcd4;
-            border: 1px solid rgba(0, 188, 212, 0.3);
-            padding: 10px 20px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 14px;
-            transition: all 0.2s;
-        }
-
-        .btn:hover {
-            background: rgba(0, 188, 212, 0.25);
-            border-color: rgba(0, 188, 212, 0.5);
-        }
-
-        .btn:disabled {
-            opacity: 0.4;
-            cursor: not-allowed;
-        }
-
-        .status-text {
-            color: #8899aa;
-            font-size: 13px;
-        }
-
-        .status-text.success {
-            color: #4caf50;
-        }
-
-        .status-text.error {
-            color: #ef5350;
-        }
-
-        /* Auto-refresh indicator */
-        .refresh-indicator {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 13px;
-            color: #8899aa;
-        }
-
-        .pulse-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: #4caf50;
-            animation: pulse 2s ease-in-out infinite;
-        }
-
-        .pulse-dot.unhealthy {
-            background: #ef5350;
-            animation: none;
-        }
-
-        .pulse-dot.degraded {
-            background: #ffb74d;
-        }
-
-        @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.3; }
-        }
-
-        /* Current conditions */
-        .current-data {
-            background: rgba(15, 30, 55, 0.85);
-            border: 1px solid rgba(0, 188, 212, 0.15);
-            padding: 20px;
-            border-radius: 10px;
-            margin-bottom: 20px;
-        }
-
-        .current-data h2 {
-            color: #e0e7ef;
-            font-weight: 300;
-            margin-bottom: 16px;
-            font-size: 1.3em;
-        }
-
-        .data-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 12px;
-        }
-
-        .data-item {
-            background: rgba(10, 22, 40, 0.6);
-            padding: 14px;
-            border-radius: 6px;
-            border-left: 3px solid #00bcd4;
-            position: relative;
-        }
-
-        .data-item.warning {
-            border-left-color: #ffb74d;
-        }
-
-        .data-item.danger {
-            border-left-color: #ef5350;
-        }
-
-        .data-item label {
-            display: block;
-            color: #8899aa;
-            font-size: 11px;
-            margin-bottom: 4px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        .data-item value {
-            display: block;
-            color: #e0e7ef;
-            font-size: 20px;
-            font-weight: 600;
-        }
-
-        .alert-badge {
-            position: absolute;
-            top: 8px;
-            right: 8px;
-            font-size: 10px;
-            padding: 2px 6px;
-            border-radius: 3px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        .alert-badge.warning {
-            background: rgba(255, 183, 77, 0.2);
-            color: #ffb74d;
-            border: 1px solid rgba(255, 183, 77, 0.3);
-        }
-
-        .alert-badge.danger {
-            background: rgba(239, 83, 80, 0.2);
-            color: #ef5350;
-            border: 1px solid rgba(239, 83, 80, 0.3);
-        }
-
-        /* Charts */
-        .charts {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(500px, 1fr));
-            gap: 20px;
-        }
-
-        .chart-container {
-            background: rgba(15, 30, 55, 0.85);
-            border: 1px solid rgba(0, 188, 212, 0.15);
-            padding: 20px;
-            border-radius: 10px;
-        }
-
-        .chart-container h3 {
-            color: #e0e7ef;
-            font-weight: 300;
-            margin-bottom: 12px;
-            font-size: 1.1em;
-        }
-
-        .loading {
-            text-align: center;
-            color: #8899aa;
-            font-size: 14px;
-            padding: 20px;
-        }
-
-        .trend {
-            font-size: 12px;
-            font-weight: 600;
-            padding: 3px 8px;
-            border-radius: 4px;
-            margin-left: 8px;
-        }
-
-        .trend.rising {
-            color: #4caf50;
-            background: rgba(76, 175, 80, 0.15);
-        }
-
-        .trend.falling {
-            color: #ef5350;
-            background: rgba(239, 83, 80, 0.15);
-        }
-
-        .trend.stable {
-            color: #8899aa;
-            background: rgba(136, 153, 170, 0.1);
-        }
-
-        /* Mobile responsive */
-        @media (max-width: 768px) {
-            body {
-                padding: 12px;
-            }
-
-            h1 {
-                font-size: 1.6em;
-                margin-bottom: 16px;
-            }
-
-            .controls {
-                flex-direction: column;
-                align-items: stretch;
-                gap: 12px;
-            }
-
-            .controls-left, .controls-right {
-                justify-content: center;
-                flex-wrap: wrap;
-            }
-
-            .charts {
-                grid-template-columns: 1fr;
-            }
-
-            .data-grid {
-                grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-            }
-        }
-
-        @media (max-width: 480px) {
-            .data-grid {
-                grid-template-columns: repeat(2, 1fr);
-                gap: 8px;
-            }
-
-            .data-item value {
-                font-size: 16px;
-            }
-
-            .data-item label {
-                font-size: 10px;
-            }
-        }
-    </style>
+  /* Charts */
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 26px 0 10px; }
+  .toolbar h2 { margin: 0 auto 0 0; }
+  .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { background: none; border: 0; color: var(--muted); padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button.on { background: var(--panel-2); color: var(--text); }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 12px; }
+  @media (max-width: 600px) { .charts { grid-template-columns: 1fr; } .big { font-size: 26px; } }
+  .chart { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px 8px; }
+  .chart h3 { font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  .chart h3 span { font-weight: 400; color: var(--muted); font-size: 12.5px; }
+  .chart .box { height: 220px; position: relative; margin-top: 6px; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .legend i.dash { background: repeating-linear-gradient(90deg, var(--fc) 0 4px, transparent 4px 7px) !important; }
+  footer { margin-top: 30px; color: var(--faint); font-size: 12px; line-height: 1.7; }
+  footer a { color: var(--muted); }
+</style>
 </head>
 <body>
-    <div class="container">
-        <h1>Port of Napier <span class="accent">Marine Tracker</span></h1>
+<div class="wrap">
+  <header>
+    <h1>Napier Buoys <small>Port of Napier buoys, wind and tide, with spot calls for the next 3 days</small></h1>
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">Loading…</span></div>
+  </header>
 
-        <div class="controls">
-            <div class="controls-left">
-                <button class="btn" id="fetchBtn" onclick="manualFetch()">Fetch Now</button>
-                <span class="status-text" id="status">Ready</span>
-            </div>
-            <div class="controls-right">
-                <div class="refresh-indicator">
-                    <div class="pulse-dot" id="healthDot"></div>
-                    <span id="refreshCountdown">Auto-refresh 2:00</span>
-                </div>
-                <span class="status-text">Updated: <span id="lastUpdate">--</span></span>
-            </div>
-        </div>
+  <h2>Spots</h2>
+  <div class="source" id="source"></div>
+  <div class="spots" id="spots"></div>
 
-        <div class="current-data">
-            <h2>Current Conditions</h2>
-            <div class="data-grid" id="currentData">
-                <div class="loading">Loading current conditions...</div>
-            </div>
-        </div>
+  <h2>Right now</h2>
+  <div class="now" id="now"></div>
 
-        <div class="charts">
-            <div class="chart-container">
-                <h3>Wind Speed (kn)</h3>
-                <canvas id="windSpeedChart"></canvas>
-            </div>
-            <div class="chart-container">
-                <h3>Wind Direction</h3>
-                <canvas id="windDirectionChart"></canvas>
-            </div>
-            <div class="chart-container">
-                <h3>Wave Height (m) <span id="swellTrend"></span></h3>
-                <canvas id="waveChart"></canvas>
-            </div>
-            <div class="chart-container">
-                <h3>Wave Direction</h3>
-                <canvas id="waveDirectionChart"></canvas>
-            </div>
-            <div class="chart-container">
-                <h3>Peak Period (s)</h3>
-                <canvas id="peakPeriodChart"></canvas>
-            </div>
-            <div class="chart-container">
-                <h3>Tide Height (m) <span id="tideTrend"></span></h3>
-                <canvas id="tideChart"></canvas>
-            </div>
-        </div>
+  <div class="toolbar">
+    <h2>History &amp; forecast</h2>
+    <div class="seg" id="range">
+      <button data-h="12">12h</button><button data-h="24">24h</button><button data-h="48" class="on">48h</button>
     </div>
+    <div class="seg" id="ahead">
+      <button data-a="0">No forecast</button><button data-a="24" class="on">+24h</button><button data-a="72">+3 days</button>
+    </div>
+  </div>
 
-    <script>
-        let charts = {};
+  <div class="charts">
+    <div class="chart"><h3>Swell height <span>metres · smoothed over 1 hour</span></h3><div class="box"><canvas id="cHeight"></canvas></div><div class="legend" id="lgHeight"></div></div>
+    <div class="chart"><h3>Peak period <span>seconds · each dot a buoy reading · faded = wind chop</span></h3><div class="box"><canvas id="cPeriod"></canvas></div><div class="legend" id="lgPeriod"></div></div>
+    <div class="chart"><h3>Swell direction <span>coming from · green band = 70–110° · faded = wind chop</span></h3><div class="box"><canvas id="cSwellDir"></canvas></div><div class="legend" id="lgSwellDir"></div></div>
+    <div class="chart"><h3>Wind speed <span>knots · Clarke's Corner · green = offshore</span></h3><div class="box"><canvas id="cWind"></canvas></div><div class="legend" id="lgWind"></div></div>
+    <div class="chart"><h3>Wind direction <span>coming from · green band = SW to NW offshore</span></h3><div class="box"><canvas id="cWindDir"></canvas></div><div class="legend" id="lgWindDir"></div></div>
+    <div class="chart"><h3>Tide <span>metres · LINZ prediction + port gauge</span></h3><div class="box"><canvas id="cTide"></canvas></div><div class="legend" id="lgTide"></div></div>
+  </div>
 
-        // ── Alert thresholds ──
-        const THRESHOLDS = {
-            spur_speed:   { warning: 25, danger: 35 },
-            clarke_speed: { warning: 25, danger: 35 },
-            spur_gust:    { warning: 30, danger: 45 },
-            clarke_gust:  { warning: 30, danger: 45 },
-            wave_height:  { warning: 2.0, danger: 3.0 },
-        };
+  <footer>
+    Data: Port of Napier WITS (buoys, wind, tide gauge), checked every <span id="pollMin">5</span> min ·
+    Tide predictions: LINZ · Forecast: Open-Meteo (dashed lines; forecast period converted to an estimated peak period).<br>
+    Spot calls use the <b id="primaryName">primary</b> buoy and the Clarke's Corner wind. Rules live in <code>config.py</code>.
+  </footer>
+</div>
 
-        // ── Auto-refresh state ──
-        const REFRESH_INTERVAL = 120; // seconds
-        const STATUS_CHECK_INTERVAL = 300; // seconds
-        let refreshCountdown = REFRESH_INTERVAL;
-        let refreshTimer = null;
-        let statusTimer = null;
+<script>
+const COMPASS = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const compass = d => d == null ? '–' : COMPASS[Math.round(d / 22.5) % 16];
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const fmt = (v, n = 1) => v == null ? '–' : Number(v).toFixed(n);
+const timeOf = s => new Date(s).toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit' }).replace(' ', '');
+const dayTime = s => {
+  const d = new Date(s), today = new Date();
+  const tmr = new Date(); tmr.setDate(today.getDate() + 1);
+  const day = d.toDateString() === today.toDateString() ? 'Today'
+    : d.toDateString() === tmr.toDateString() ? 'Tmrw' : d.toLocaleDateString('en-NZ', { weekday: 'short' });
+  return day + ' ' + d.toLocaleTimeString('en-NZ', { hour: 'numeric' }).replace(' ', '');
+};
+const ago = s => {
+  if (!s) return '';
+  const m = Math.round((Date.now() - new Date(s)) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
+};
+const arrow = (deg, colour) => deg == null ? '' :
+  `<svg class="arrow" viewBox="0 0 24 24" style="transform:rotate(${(deg + 180) % 360}deg)"><path d="M12 2 L18 20 L12 16 L6 20 Z" fill="${colour}"/></svg>`;
+const inRange = (d, lo, hi) => d != null && (lo <= hi ? d >= lo && d <= hi : d >= lo || d <= hi);
 
-        // ── Format timestamp for chart labels ──
-        function formatTimeLabel(item) {
-            // Prefer the scraped timestamp (always NZ local time)
-            const raw = item.timestamp || item.recorded_at;
-            if (!raw) return '';
+let D = null, H = null, rangeH = 48, aheadH = 24;
+const charts = {};
 
-            // If it's in "DD/MM/YYYY HH:MM" or similar scraped format, extract time
-            const timeMatch = raw.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
-            if (timeMatch) {
-                return timeMatch[1].padStart(2, '0') + ':' + timeMatch[2];
-            }
+// ── Top sections ────────────────────────────────────────────────────────────
+function renderSpots() {
+  document.getElementById('source').innerHTML = D.swell_source
+    ? `Spot calls read <b>${D.swell_source}</b> and Clarke's Corner wind.` : 'No recent buoy reading.';
+  document.getElementById('spots').innerHTML = D.spots.map(s => {
+    const label = { cooking: 'Cooking', maybe: 'Maybe', no: 'Not now' }[s.status];
+    const wins = s.windows.filter(w => w.status === 'cooking').slice(0, 6);
+    const maybes = s.windows.filter(w => w.status === 'maybe').slice(0, 3);
+    const chips = [...wins, ...maybes].sort((a, b) => a.start.localeCompare(b.start)).map(w =>
+      `<span class="win ${w.status}" title="${fmt(w.swell)} m · ${fmt(w.period, 0)} s · ${w.wind}">${dayTime(w.start)}–${new Date(w.end).toLocaleTimeString('en-NZ', { hour: 'numeric' }).replace(' ', '')}</span>`).join('');
+    return `<div class="spot ${s.status}">
+      <div class="spot-head"><div class="spot-name">${s.name}</div><span class="pill ${s.status}">${label}</span></div>
+      <div class="spot-note">${s.note}</div>
+      <div class="checks">${s.checks.map(c => `<span class="k">${c.name}</span><span class="${c.ok ? 'ok' : 'nok'}">${c.detail}</span>`).join('')}</div>
+      <div class="windows">${chips || '<span class="win-none">No good windows in the forecast for the next 3 days</span>'}</div>
+    </div>`;
+  }).join('');
+}
 
-            // Fallback: try parsing as ISO date
-            const d = new Date(raw);
-            if (!isNaN(d.getTime())) {
-                return d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0');
-            }
+function renderNow() {
+  const cards = [];
+  for (const b of Object.values(D.buoys)) {
+    const r = b.latest;
+    cards.push(`<div class="card">
+      <div class="label"><span class="swatch" style="background:${b.colour}"></span>${b.label} · ${b.id}<span class="age">${r ? ago(r.observed_at) : ''}</span></div>
+      ${r ? `<div class="big">${fmt(r.wave_height, 2)}<small>m</small> ${fmt(r.peak_period)}<small>s</small></div>
+      <div class="sub">${arrow(r.wave_direction, b.colour)} from ${compass(r.wave_direction)} ${fmt(r.wave_direction, 0)}°</div>
+` : '<div class="sub">No reading in the last 6 hours</div>'}
+    </div>`);
+  }
+  const st = D.station;
+  if (st) {
+    const off = inRange(st.clarke_direction, ...D.config.offshore_wind);
+    const light = st.clarke_speed <= D.config.light_wind;
+    cards.push(`<div class="card">
+      <div class="label">Wind · Clarke's Corner <span class="tag" style="color:${off ? css('--good') : light ? css('--maybe') : css('--bad')}">${off ? 'offshore' : light ? 'light' : 'onshore'}</span><span class="age">${ago(st.observed_at)}</span></div>
+      <div class="big">${fmt(st.clarke_speed, 0)}<small>kn</small> <small>gust ${fmt(st.clarke_gust, 0)}</small></div>
+      <div class="sub">${arrow(st.clarke_direction, css('--wind'))} from ${st.clarke_compass} ${fmt(st.clarke_direction, 0)}° · Spur ${fmt(st.spur_speed, 0)} kn ${st.spur_compass}</div>
+    </div>`);
+  }
+  const t = D.tide;
+  if (t) {
+    const next = D.tide_events.filter(e => new Date(e.time) > new Date()).slice(0, 2);
+    cards.push(`<div class="card">
+      <div class="label">Tide · Napier</div>
+      <div class="big">${t.rising ? '↗' : '↘'} <small>${t.rising ? 'Incoming' : 'Outgoing'}</small></div>
+      <div class="sub">${next.map(e => `${e.type === 'high' ? 'High' : 'Low'} ${timeOf(e.time)} (${e.height} m)`).join(' · ')}</div>
+      <div class="sub">Gauge now ${fmt(st && st.tide_height, 2)} m</div>
+    </div>`);
+  }
+  document.getElementById('now').innerHTML = cards.join('');
 
-            return '';
-        }
+  const s = D.status, dot = document.getElementById('dot');
+  const health = s.consecutive_errors >= 5 ? 'unhealthy' : s.consecutive_errors >= 2 ? 'degraded' : '';
+  dot.className = 'dot ' + health;
+  document.getElementById('statusText').textContent =
+    s.last_success ? `Checked ${ago(s.last_success)}${health ? ' · port page not answering' : ''}` : 'Waiting for first reading…';
+  document.getElementById('pollMin').textContent = D.config.poll_minutes;
+  const p = D.buoys[D.config.primary_buoy];
+  document.getElementById('primaryName').textContent = p ? `${p.label} (${p.id})` : D.config.primary_buoy;
+}
 
-        // ── Alert level for a value ──
-        function getAlertLevel(field, value) {
-            const t = THRESHOLDS[field];
-            if (!t || value === null || value === undefined) return null;
-            if (value >= t.danger) return 'danger';
-            if (value >= t.warning) return 'warning';
-            return null;
-        }
+// ── Charts ──────────────────────────────────────────────────────────────────
+Chart.defaults.color = '#8aa4b8';
+Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+Chart.defaults.font.size = 11;
 
-        function buildDataItemHTML(label, value, unit, field) {
-            const numVal = parseFloat(value);
-            const alert = getAlertLevel(field, isNaN(numVal) ? null : numVal);
-            const alertClass = alert ? ` ${alert}` : '';
-            const badgeHTML = alert ? `<span class="alert-badge ${alert}">${alert}</span>` : '';
-            const display = (value !== null && value !== undefined && value !== '') ? value : 'N/A';
-            return `<div class="data-item${alertClass}">
-                ${badgeHTML}
-                <label>${label}</label>
-                <value>${display}${unit}</value>
-            </div>`;
-        }
+function nightBoxes(start, end) {
+  const boxes = {}, d = new Date(start); d.setHours(20, 0, 0, 0); d.setDate(d.getDate() - 1);
+  let i = 0;
+  while (d < end) {
+    const e = new Date(d); e.setDate(e.getDate() + 1); e.setHours(6, 0, 0, 0);
+    boxes['n' + i++] = { type: 'box', xMin: +d, xMax: +e, backgroundColor: 'rgba(0,0,0,.22)', borderWidth: 0, drawTime: 'beforeDatasetsDraw' };
+    d.setDate(d.getDate() + 1);
+  }
+  return boxes;
+}
 
-        // ── Compass helper ──
-        function getCompassDirection(degrees) {
-            const directions = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
-                               'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
-            const index = Math.round(degrees / 22.5) % 16;
-            return directions[index];
-        }
+function baseOptions(yOpts, extraAnn = {}) {
+  const now = new Date(H.now), start = new Date(+now - rangeH * 3600e3), end = new Date(+now + aheadH * 3600e3);
+  return {
+    responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
+    interaction: { mode: 'nearest', axis: 'x', intersect: false },
+    plugins: {
+      legend: { display: false },
+      tooltip: { backgroundColor: '#0d1f30', borderColor: '#1d3a55', borderWidth: 1, padding: 8,
+        callbacks: { title: items => items.length ? new Date(items[0].parsed.x).toLocaleString('en-NZ', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '' } },
+      annotation: { annotations: {
+        ...nightBoxes(start, end),
+        now: { type: 'line', xMin: +now, xMax: +now, borderColor: 'rgba(230,241,248,.55)', borderWidth: 1, borderDash: [3, 3],
+               label: { display: true, content: 'now', position: 'start', backgroundColor: 'transparent', color: '#8aa4b8', font: { size: 10 } } },
+        ...extraAnn } },
+    },
+    scales: {
+      x: { type: 'time', min: +start, max: +end, grid: { color: 'rgba(29,58,85,.5)' },
+           time: { displayFormats: { hour: 'ha', day: 'EEE d' } }, ticks: { maxTicksLimit: 8, maxRotation: 0 } },
+      y: { grid: { color: 'rgba(29,58,85,.5)' }, ...yOpts },
+    },
+  };
+}
 
-        // ── Trend calculation ──
-        function calculateTrend(data, field, hoursBack = 2) {
-            if (data.length === 0) return 'stable';
-            const current = data[data.length - 1][field];
-            if (current === null || current === undefined) return 'stable';
-            const pointsBack = (hoursBack * 60) / 2;
-            const pastIndex = Math.max(0, data.length - 1 - pointsBack);
-            const past = data[pastIndex][field];
-            if (past === null || past === undefined) return 'stable';
-            const threshold = Math.max(0.05, Math.abs(current * 0.05));
-            if (current > past + threshold) return 'rising';
-            if (current < past - threshold) return 'falling';
-            return 'stable';
-        }
+function draw(id, datasets, yOpts, ann, legend) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id), { type: 'line', data: { datasets }, options: baseOptions(yOpts, ann) });
+  const lg = document.getElementById('lg' + id.slice(1));
+  if (lg) lg.innerHTML = legend.map(([c, t, dash]) => `<span><i class="${dash ? 'dash' : ''}" style="background:${c}"></i>${t}</span>`).join('');
+}
 
-        function updateTrendIndicator(elementId, trend) {
-            const element = document.getElementById(elementId);
-            if (!element) return;
-            const labels = { rising: '▲ Rising', falling: '▼ Falling', stable: '● Stable' };
-            element.textContent = labels[trend] || '';
-            element.className = 'trend ' + trend;
-        }
+const pts = (arr, key, xKey = 't') => arr.map(p => ({ x: +new Date(p[xKey]), y: p.gap ? null : p[key] }));
+const line = (data, colour, extra = {}) => ({ data, borderColor: colour, backgroundColor: colour, borderWidth: 2,
+  pointRadius: 0, pointHoverRadius: 4, tension: 0, cubicInterpolationMode: 'monotone', spanGaps: false, ...extra });
+const fcLine = (data, extra = {}) => line(data, '#cbd5e0', { borderDash: [5, 4], borderWidth: 1.5, ...extra });
+const dirScatter = (data, colour, extra = {}) => ({ data, showLine: false, borderColor: colour, backgroundColor: colour, pointRadius: 2.2, pointHoverRadius: 5, ...extra });
+const band = (yMin, yMax, colour) => ({ type: 'box', yMin, yMax, backgroundColor: colour, borderWidth: 0, drawTime: 'beforeDatasetsDraw' });
+const hline = (y, colour, text) => ({ type: 'line', yMin: y, yMax: y, borderColor: colour, borderWidth: 1, borderDash: [4, 4],
+  label: { display: !!text, content: text, position: 'end', backgroundColor: 'transparent', color: colour, font: { size: 10 }, yAdjust: -8 } });
+const dirAxis = { min: 0, max: 360, ticks: { stepSize: 45, callback: v => compass(v) } };
 
-        // ── Manual fetch ──
-        async function manualFetch() {
-            const statusEl = document.getElementById('status');
-            const btn = document.getElementById('fetchBtn');
+function renderCharts() {
+  const buoyIds = Object.keys(D.buoys);
+  const fc = aheadH === 0 ? H.forecast.filter(r => new Date(r.valid_time) <= new Date(H.now)) : H.forecast;
+  const factor = D.config.forecast_period_factor || 1.3;
+  const GOOD = 'rgba(72,187,120,.12)';
 
-            btn.disabled = true;
-            statusEl.textContent = 'Fetching...';
-            statusEl.className = 'status-text';
+  // Swell height
+  const hSets = buoyIds.map(id => {
+    const b = D.buoys[id];
+    return line(pts(H.buoys[id] || [], 'wave_height'), b.colour,
+      b.primary ? { fill: 'origin', backgroundColor: b.colour + '22' } : {});
+  });
+  hSets.push(fcLine(pts(fc, 'wave_height', 'valid_time')));
+  draw('cHeight', hSets, { beginAtZero: true, suggestedMax: 1.5, title: { display: false } },
+    { a: hline(1.0, 'rgba(72,187,120,.7)', '1 m Awatoto'), b: hline(0.65, 'rgba(236,201,75,.6)', '0.65 m Waimārama') },
+    [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast', true]]);
 
-            try {
-                const response = await fetch('/api/fetch', { method: 'POST' });
-                const result = await response.json();
+  // Period
+  const minP = D.config.swell_min_period;
+  const raw = id => (H.buoy_raw[id] || []);
+  const fade = (colour, ok) => ok ? colour : colour + '40';
+  const pSets = buoyIds.map(id => dirScatter(raw(id).map(r => ({ x: +new Date(r.t), y: r.peak_period })), D.buoys[id].colour,
+    { pointRadius: 3, pointBackgroundColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.y >= minP),
+      pointBorderColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.y >= minP) }));
+  pSets.push(fcLine(fc.map(r => ({ x: +new Date(r.valid_time), y: r.wave_period == null ? null : r.wave_period * factor }))));
+  draw('cPeriod', pSets, { beginAtZero: true, suggestedMax: 14 },
+    { g: band(D.config.min_period, 30, GOOD), t: hline(D.config.min_period, 'rgba(72,187,120,.7)', '10 s') },
+    [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast (est. peak)', true]]);
 
-                if (result.success) {
-                    statusEl.textContent = 'Fetched successfully';
-                    statusEl.className = 'status-text success';
-                    await refreshDashboard();
-                    resetCountdown();
-                } else {
-                    statusEl.textContent = 'Fetch failed';
-                    statusEl.className = 'status-text error';
-                }
-            } catch (error) {
-                statusEl.textContent = 'Error: ' + error.message;
-                statusEl.className = 'status-text error';
-            } finally {
-                btn.disabled = false;
-            }
-        }
+  // Swell direction
+  const [lo, hi] = D.config.swell_dir;
+  const sdSets = buoyIds.map(id => dirScatter(raw(id).map(r => ({ x: +new Date(r.t), y: r.wave_direction, p: r.peak_period })), D.buoys[id].colour,
+    { pointRadius: 3, pointBackgroundColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.p >= minP),
+      pointBorderColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.p >= minP) }));
+  sdSets.push(dirScatter(pts(fc, 'wave_direction', 'valid_time'), 'rgba(203,213,224,.55)', { pointStyle: 'line', pointRadius: 4, borderWidth: 1.5 }));
+  draw('cSwellDir', sdSets, dirAxis, { g: band(lo, hi, GOOD) },
+    [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast', true]]);
 
-        // ── Load latest data into current-conditions cards ──
-        async function loadLatestData() {
-            try {
-                const response = await fetch('/api/latest');
-                const data = await response.json();
+  // Wind speed (segments coloured offshore/onshore)
+  const [oLo, oHi] = D.config.offshore_wind;
+  const windPts = H.wind.map(p => ({ x: +new Date(p.t), y: p.gap ? null : p.clarke_speed, d: p.clarke_direction }));
+  const segCol = ctx => {
+    const p = windPts[ctx.p0DataIndex];
+    return inRange(p && p.d, oLo, oHi) ? css('--good') : (p && p.y <= D.config.light_wind) ? css('--maybe') : css('--bad');
+  };
+  draw('cWind', [
+    line(pts(H.wind, 'clarke_gust'), 'rgba(144,205,244,.35)', { borderWidth: 1, fill: false }),
+    line(windPts, css('--wind'), { segment: { borderColor: segCol }, borderWidth: 2.4 }),
+    fcLine(pts(fc, 'wind_speed', 'valid_time')),
+  ], { beginAtZero: true, suggestedMax: 25 }, { l: hline(D.config.light_wind, 'rgba(236,201,75,.6)', 'light') },
+    [[css('--good'), 'Offshore'], [css('--maybe'), 'Light'], [css('--bad'), 'Onshore'], ['rgba(144,205,244,.35)', 'Gust'], ['#cbd5e0', 'Forecast', true]]);
 
-                if (data) {
-                    const container = document.getElementById('currentData');
-                    container.innerHTML =
-                        buildDataItemHTML('Timestamp', data.timestamp, '', null) +
-                        buildDataItemHTML('Buoy ID', data.buoy_id, '', null) +
-                        buildDataItemHTML('Spur Wind Speed', data.spur_speed, ' kn', 'spur_speed') +
-                        buildDataItemHTML('Spur Wind Direction', data.spur_direction != null ? data.spur_direction + '° ' + getCompassDirection(data.spur_direction) : null, '', null) +
-                        buildDataItemHTML('Spur Max Gust', data.spur_gust, ' kn', 'spur_gust') +
-                        buildDataItemHTML('Clarke Wind Speed', data.clarke_speed, ' kn', 'clarke_speed') +
-                        buildDataItemHTML('Clarke Wind Direction', data.clarke_direction != null ? data.clarke_direction + '° ' + getCompassDirection(data.clarke_direction) : null, '', null) +
-                        buildDataItemHTML('Clarke Max Gust', data.clarke_gust, ' kn', 'clarke_gust') +
-                        buildDataItemHTML('Tide Height', data.tide_height, ' m', null) +
-                        buildDataItemHTML('Wave Height', data.wave_height, ' m', 'wave_height') +
-                        buildDataItemHTML('Wave Direction', data.wave_direction != null ? data.wave_direction + '° ' + getCompassDirection(data.wave_direction) : null, '', null) +
-                        buildDataItemHTML('Peak Period', data.peak_period, ' s', null);
+  // Wind direction
+  const wdPts = H.wind.filter(p => !p.gap).map(p => ({ x: +new Date(p.t), y: p.clarke_direction }));
+  draw('cWindDir', [
+    dirScatter(wdPts, css('--wind'), { pointBackgroundColor: ctx => inRange(ctx.raw && ctx.raw.y, oLo, oHi) ? css('--good') : css('--wind'),
+                                       pointBorderColor: ctx => inRange(ctx.raw && ctx.raw.y, oLo, oHi) ? css('--good') : css('--wind') }),
+    dirScatter(pts(fc, 'wind_direction', 'valid_time'), 'rgba(203,213,224,.55)', { pointStyle: 'line', pointRadius: 4, borderWidth: 1.5 }),
+  ], dirAxis, { g: band(oLo, oHi, GOOD) },
+    [[css('--good'), 'Offshore (SW–NW)'], [css('--wind'), 'Other'], ['#cbd5e0', 'Forecast', true]]);
 
-                    document.getElementById('lastUpdate').textContent = formatTimeLabel(data) || new Date().toLocaleTimeString();
-                }
-            } catch (error) {
-                console.error('Error loading latest data:', error);
-            }
-        }
+  // Tide
+  const evAnn = {};
+  H.tide_events.forEach((e, i) => {
+    evAnn['e' + i] = { type: 'label', xValue: +new Date(e.time), yValue: e.height, yAdjust: e.type === 'high' ? -12 : 12,
+      content: `${e.type === 'high' ? 'H' : 'L'} ${timeOf(e.time)}`, color: '#8aa4b8', font: { size: 10 } };
+  });
+  draw('cTide', [
+    line(H.tide_curve.map(p => ({ x: +new Date(p.t), y: p.h })), css('--tide'), { fill: 'origin', backgroundColor: 'rgba(99,179,237,.12)', borderWidth: 1.6 }),
+    line(pts(H.wind, 'tide_height'), '#e6f1f8', { borderWidth: 1.6 }),
+  ], { suggestedMin: 0, suggestedMax: 2.2 }, evAnn,
+    [[css('--tide'), 'LINZ prediction'], ['#e6f1f8', 'Port gauge (actual)']]);
+}
 
-        // ── Load historical data and draw charts ──
-        async function loadHistoricalData() {
-            try {
-                const response = await fetch('/api/data/averaged');
-                const data = await response.json();
-                if (data.length === 0) return;
+// ── Load ────────────────────────────────────────────────────────────────────
+async function load() {
+  try {
+    const [d, h] = await Promise.all([fetch('/api/dashboard').then(r => r.json()), fetch('/api/history').then(r => r.json())]);
+    D = d; H = h;
+    renderSpots(); renderNow(); renderCharts();
+  } catch (e) {
+    document.getElementById('statusText').textContent = 'Could not load data: ' + e.message;
+    document.getElementById('dot').className = 'dot unhealthy';
+  }
+}
 
-                // Trends (use avg fields)
-                updateTrendIndicator('tideTrend', calculateTrend(data, 'tide_height_avg', 2));
-                updateTrendIndicator('swellTrend', calculateTrend(data, 'wave_height_avg', 2));
+document.getElementById('range').addEventListener('click', e => {
+  if (!e.target.dataset.h) return;
+  rangeH = +e.target.dataset.h;
+  document.querySelectorAll('#range button').forEach(b => b.classList.toggle('on', b === e.target));
+  renderCharts();
+});
+document.getElementById('ahead').addEventListener('click', e => {
+  if (e.target.dataset.a == null) return;
+  aheadH = +e.target.dataset.a;
+  document.querySelectorAll('#ahead button').forEach(b => b.classList.toggle('on', b === e.target));
+  renderCharts();
+});
 
-                const labels = data.map(d => formatTimeLabel(d));
-
-                // Helper: build threshold annotations using avg data
-                function avgThresholdData(fields) {
-                    const fakeData = data.map(d => {
-                        const obj = {};
-                        fields.forEach(f => { obj[f] = d[f + '_avg']; });
-                        return obj;
-                    });
-                    return fakeData;
-                }
-
-                updateChart('windSpeedChart', labels, [
-                    { label: 'Spur', data: data.map(d => d.spur_speed_avg), color: '#00bcd4' },
-                    { label: 'Spur (max)', data: data.map(d => d.spur_speed_max), color: '#00bcd4', envelope: true },
-                    { label: 'Clarke', data: data.map(d => d.clarke_speed_avg), color: '#26c6da' },
-                    { label: 'Clarke (max)', data: data.map(d => d.clarke_speed_max), color: '#26c6da', envelope: true }
-                ], {
-                    mode: 'auto-scale', buffer: 0.2,
-                    annotations: buildThresholdAnnotations([
-                        { value: 25, label: 'Warn', color: '#ffb74d' },
-                        { value: 35, label: 'Danger', color: '#ef5350' }
-                    ], avgThresholdData(['spur_speed', 'clarke_speed']), ['spur_speed', 'clarke_speed'])
-                });
-
-                updateChart('windDirectionChart', labels, [
-                    { label: 'Spur', data: data.map(d => d.spur_direction_avg), color: '#00bcd4' },
-                    { label: 'Clarke', data: data.map(d => d.clarke_direction_avg), color: '#26c6da' }
-                ], { mode: 'direction' });
-
-                updateChart('waveChart', labels, [
-                    { label: 'Wave (m)', data: data.map(d => d.wave_height_avg), color: '#4caf50' },
-                    { label: 'Wave (max)', data: data.map(d => d.wave_height_max), color: '#4caf50', envelope: true }
-                ], {
-                    mode: 'auto-scale', buffer: 0.2,
-                    annotations: buildThresholdAnnotations([
-                        { value: 2.0, label: 'Warn', color: '#ffb74d' },
-                        { value: 3.0, label: 'Danger', color: '#ef5350' }
-                    ], avgThresholdData(['wave_height']), ['wave_height'])
-                });
-
-                updateChart('waveDirectionChart', labels, [
-                    { label: 'Wave Dir', data: data.map(d => d.wave_direction_avg), color: '#ff9800' }
-                ], { mode: 'direction' });
-
-                updateChart('peakPeriodChart', labels, [
-                    { label: 'Period (s)', data: data.map(d => d.peak_period_avg), color: '#ce93d8' }
-                ], { mode: 'auto-scale', buffer: 0.2 });
-
-                updateChart('tideChart', labels, [
-                    { label: 'Tide (m)', data: data.map(d => d.tide_height_avg), color: '#00bcd4' }
-                ], { mode: 'fixed', yMin: 0, yMax: 3 });
-
-            } catch (error) {
-                console.error('Error loading historical data:', error);
-            }
-        }
-
-        // ── Build annotation lines only if data is near threshold ──
-        function buildThresholdAnnotations(levels, data, fields) {
-            const allValues = [];
-            fields.forEach(f => {
-                data.forEach(d => {
-                    if (d[f] !== null && d[f] !== undefined) allValues.push(d[f]);
-                });
-            });
-            if (allValues.length === 0) return {};
-
-            const maxVal = Math.max(...allValues);
-            const annotations = {};
-
-            levels.forEach((level, i) => {
-                // Show line if max data value is within 30% of threshold
-                if (maxVal >= level.value * 0.7) {
-                    annotations['threshold' + i] = {
-                        type: 'line',
-                        yMin: level.value,
-                        yMax: level.value,
-                        borderColor: level.color,
-                        borderWidth: 1.5,
-                        borderDash: [6, 4],
-                        label: {
-                            display: true,
-                            content: level.label + ' ' + level.value,
-                            position: 'start',
-                            backgroundColor: 'transparent',
-                            color: level.color,
-                            font: { size: 10 }
-                        }
-                    };
-                }
-            });
-
-            return annotations;
-        }
-
-        // ── Chart theme colours ──
-        const CHART_COLORS = {
-            grid: 'rgba(0, 188, 212, 0.06)',
-            tick: '#8899aa',
-            legend: '#8899aa',
-        };
-
-        // ── Core chart update function ──
-        function updateChart(canvasId, labels, datasets, config = {}) {
-            const ctx = document.getElementById(canvasId).getContext('2d');
-
-            if (charts[canvasId]) {
-                charts[canvasId].destroy();
-            }
-
-            const { mode = 'fixed', yMin = null, yMax = null, buffer = 0.2, annotations = {} } = config;
-
-            let yAxisConfig = {
-                grid: { color: CHART_COLORS.grid },
-                ticks: {
-                    color: CHART_COLORS.tick,
-                    callback: function(value) {
-                        if (mode === 'direction') {
-                            const compass = {0:'N', 45:'NE', 90:'E', 135:'SE', 180:'S', 225:'SW', 270:'W', 315:'NW', 360:'N'};
-                            return compass[value] || value + '\u00B0';
-                        }
-                        return value.toFixed(1);
-                    }
-                }
-            };
-
-            if (mode === 'auto-scale') {
-                let allValues = [];
-                datasets.forEach(ds => {
-                    allValues = allValues.concat(ds.data.filter(v => v !== null && v !== undefined));
-                });
-                if (allValues.length > 0) {
-                    const dataMin = Math.min(...allValues);
-                    const dataMax = Math.max(...allValues);
-                    let range = dataMax - dataMin;
-                    if (range === 0) range = Math.max(1, Math.abs(dataMin * 0.2));
-                    yAxisConfig.min = Math.max(0, dataMin - (range * buffer));
-                    yAxisConfig.max = dataMax + (range * buffer);
-                    yAxisConfig.beginAtZero = dataMin - (range * buffer) <= 0;
-                }
-            } else if (mode === 'fixed' && yMin !== null && yMax !== null) {
-                yAxisConfig.min = yMin;
-                yAxisConfig.max = yMax;
-                yAxisConfig.beginAtZero = yMin === 0;
-            } else if (mode === 'direction') {
-                yAxisConfig.min = 0;
-                yAxisConfig.max = 360;
-                yAxisConfig.beginAtZero = true;
-                yAxisConfig.ticks.stepSize = 45;
-            }
-
-            charts[canvasId] = new Chart(ctx, {
-                type: 'line',
-                data: {
-                    labels: labels,
-                    datasets: datasets.map(ds => {
-                        if (ds.envelope) {
-                            return {
-                                label: ds.label,
-                                data: ds.data,
-                                borderColor: ds.color + '60',
-                                backgroundColor: 'transparent',
-                                tension: 0.3,
-                                fill: false,
-                                spanGaps: false,
-                                pointRadius: 0,
-                                borderWidth: 1,
-                                borderDash: [2, 2]
-                            };
-                        }
-                        return {
-                            label: ds.label,
-                            data: ds.data,
-                            borderColor: ds.color,
-                            backgroundColor: ds.color + '15',
-                            tension: 0.3,
-                            fill: true,
-                            spanGaps: false,
-                            pointRadius: 0,
-                            borderWidth: 1.5
-                        };
-                    })
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: true,
-                    animation: { duration: 400 },
-                    plugins: {
-                        legend: {
-                            display: true,
-                            labels: { color: CHART_COLORS.legend }
-                        },
-                        title: { display: false },
-                        annotation: {
-                            annotations: annotations
-                        }
-                    },
-                    scales: {
-                        y: yAxisConfig,
-                        x: {
-                            grid: { color: CHART_COLORS.grid },
-                            ticks: {
-                                color: CHART_COLORS.tick,
-                                maxTicksLimit: 12,
-                                maxRotation: 0,
-                                minRotation: 0
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
-        // ── Dashboard refresh (no page reload) ──
-        async function refreshDashboard() {
-            await Promise.all([loadLatestData(), loadHistoricalData()]);
-        }
-
-        // ── Auto-refresh countdown ──
-        function resetCountdown() {
-            refreshCountdown = REFRESH_INTERVAL;
-        }
-
-        function startAutoRefresh() {
-            refreshTimer = setInterval(async () => {
-                refreshCountdown--;
-                const mins = Math.floor(refreshCountdown / 60);
-                const secs = refreshCountdown % 60;
-                document.getElementById('refreshCountdown').textContent =
-                    'Auto-refresh ' + mins + ':' + secs.toString().padStart(2, '0');
-
-                if (refreshCountdown <= 0) {
-                    resetCountdown();
-                    await refreshDashboard();
-                }
-            }, 1000);
-        }
-
-        // ── Health status check ──
-        async function checkHealth() {
-            try {
-                const response = await fetch('/api/status');
-                const status = await response.json();
-                const dot = document.getElementById('healthDot');
-                dot.className = 'pulse-dot';
-                if (status.health === 'unhealthy') dot.classList.add('unhealthy');
-                else if (status.health === 'degraded') dot.classList.add('degraded');
-            } catch (e) {
-                document.getElementById('healthDot').className = 'pulse-dot unhealthy';
-            }
-        }
-
-        function startStatusCheck() {
-            checkHealth();
-            statusTimer = setInterval(checkHealth, STATUS_CHECK_INTERVAL * 1000);
-        }
-
-        // ── Init on page load ──
-        window.addEventListener('load', async () => {
-            await refreshDashboard();
-            startAutoRefresh();
-            startStatusCheck();
-        });
-    </script>
+load();
+setInterval(load, 5 * 60 * 1000);
+</script>
 </body>
 </html>

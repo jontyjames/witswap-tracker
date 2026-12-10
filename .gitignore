@@ -39,3 +39,7 @@ Thumbs.db
 
 # Testing
 test_scraper.py
+
+# Local tools
+.claude/
+.env

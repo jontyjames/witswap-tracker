@@ -1,112 +1,53 @@
-# Witswap Marine Data Tracker
+# Marine Buoy Tracker (Napier)
 
-A web application to track and visualize marine data from the Port of Napier WITS monitoring system.
+Live: https://marinebuoytracker.onrender.com/ (Render, kept awake by Uptime Robot)
 
-## Features
+Reads the Port of Napier WITS page every 5 minutes: both wave buoys (TAS00170, TAS06922),
+wind at the Spur and Clarke's Corner, and the tide gauge. Shows 48 h of history with a
+forecast overlay, calls three spots (Awatoto, Waimārama / Ocean Beach, Stingray Bay),
+and sends phone alerts through ntfy when a spot switches on.
 
-- **Automatic data collection every 2 minutes**
-- **Automatic data retention for 2 days** (older data is removed automatically)
-- Real-time data scraping from the Port of Napier marine monitoring page
-- SQLite database for storing historical data
-- Beautiful web interface with live graphs
-- Tracks wind speed, direction, tide height, wave data, and more
-- Interactive charts using Chart.js
+## Files
 
-## Installation
+| File | What it does |
+|---|---|
+| `config.py` | **All the numbers**: spot rules, wind groups, buoy names, poll interval, alerts |
+| `scraper.py` | Reads the port page (one block per buoy) |
+| `rules.py` | Spot rules → Cooking / Maybe / Not now, and forecast windows |
+| `tides.py` | LINZ tide predictions from `data/linz_napier_YYYY.csv` |
+| `forecast.py` | Open-Meteo swell + wind forecast (free, no key) |
+| `alerts.py` | ntfy phone notifications |
+| `storage.py` | Supabase if configured, otherwise local SQLite |
+| `backfill.py` | One-off: copy history from an older deployment's `/api/data` |
+| `app.py` | Flask app, scheduler, API |
 
-1. Make sure you have Python 3.7+ installed
+## Render environment variables
 
-2. Install dependencies:
-```bash
+| Name | Value |
+|---|---|
+| `SUPABASE_URL` | `https://lggmhvyedcewuujngihy.supabase.co` (project `marine-buoy-tracker`) |
+| `SUPABASE_SECRET_KEY` | Supabase → Project Settings → API Keys → secret key. Never commit it. |
+| `NTFY_TOPIC` | Your private ntfy topic name (long and random). Empty = alerts off. |
+| `PRIMARY_BUOY` | Optional. Defaults to `TAS06922`. |
+
+Without the Supabase variables the app falls back to a local SQLite file, which Render wipes on every restart.
+
+## Run locally
+
+```
 pip install -r requirements.txt
+python app.py        # http://localhost:5000
 ```
 
-## Usage
+## Each year
 
-1. Start the application:
-```bash
-python app.py
-```
+Add next year's LINZ tide table to `data/`:
+`https://static.charts.linz.govt.nz/tide-tables/maj-ports/csv/Napier%20YYYY.csv` → `data/linz_napier_YYYY.csv`
 
-The application will:
-- Immediately fetch initial data
-- Start automatic data collection every 2 minutes
-- Automatically clean up data older than 2 days every hour
+## Data notes
 
-2. Open your web browser and navigate to:
-```
-http://localhost:5000
-```
-
-3. The web interface will display:
-   - Current marine conditions
-   - Historical graphs for the past 2 days
-   - You can also click "Fetch Data Now" to manually trigger data collection
-
-4. Leave the application running in the background to continuously collect data every 2 minutes
-
-## Data Tracked
-
-- **Wind Data (2 stations):**
-  - Spur: Speed, Direction, Max Gust
-  - Clarke's Corner: Speed, Direction, Max Gust
-
-- **Tidal & Wave Data:**
-  - Tide Height
-  - Significant Wave Height
-  - Mean Wave Direction
-  - Peak Period
-  - Infragravity Wave measurements
-
-- **Metadata:**
-  - Timestamp
-  - Buoy ID
-
-## Automatic Data Collection
-
-The application automatically collects data every 2 minutes once started. You don't need to do anything!
-
-### How it works:
-- **Automatic Fetching**: Data is fetched every 2 minutes from the marine monitoring page
-- **Automatic Cleanup**: Data older than 2 days is automatically deleted every hour
-- **Data Retention**: You'll always have up to 2 days of historical data for tracking trends
-
-### Console Output:
-When running, you'll see messages like:
-```
-[2026-01-15 22:56:00] Auto-fetching data...
-[2026-01-15 22:56:01] Data saved successfully
-```
-
-This confirms data is being collected automatically.
-
-## Database
-
-Data is stored in `marine_data.db` (SQLite database) in the same directory as the application.
-
-## API Endpoints
-
-- `GET /` - Main web interface
-- `POST /api/fetch` - Manually trigger data fetch
-- `GET /api/data?limit=100` - Get historical data (default 100 records)
-- `GET /api/latest` - Get most recent data point
-
-## Notes
-
-- The source URL uses ASP.NET session IDs which may expire. If scraping fails, you may need to update the URL in `app.py`
-- Data is displayed in chronological order in the graphs
-- The web interface auto-loads historical data on page load
-- Data is automatically retained for 2 days, giving you 1,440 data points (one every 2 minutes for 48 hours)
-- Keep the application running continuously to maintain data collection
-
-## Troubleshooting
-
-If data fetching fails:
-1. Check that the source website is accessible
-2. Verify the URL in `app.py` is current
-3. Check the console for error messages
-4. The HTML structure of the source page may have changed - adjust the scraping logic in the `scrape_data()` function
-
-## License
-
-Free to use and modify as needed.
+- The buoys' wave numbers change about every 30 minutes, even though the page's clock ticks every minute. A wave reading is only stored when it changes.
+- The peak period flips between ground swell (e.g. 14 s) and the wind chop on top of it (3 s). Charts show these as dots, with chop faded. Spot calls use the latest long-period reading from the last 90 minutes.
+- "Mean Direct" is the average direction across all the waves, so wind chop pulls it away from the swell direction.
+- Around midnight the port page shows the new date with the old time. `scraper.fix_date` corrects that.
+- The forecast gives mean period, and the buoy gives peak period. `FORECAST_PERIOD_FACTOR` (1.3) converts between them. Check it against the stored data after a few weeks.
