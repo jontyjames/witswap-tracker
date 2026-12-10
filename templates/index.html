@@ -61,6 +61,9 @@
   .age { margin-left: auto; font-size: 11px; color: var(--faint); white-space: nowrap; }
   .source { color: var(--muted); font-size: 13px; margin: -4px 0 10px; }
   .source b { color: var(--text); font-weight: 600; }
+  .source.chop { color: var(--maybe); }
+  .tag.swell { color: var(--good); border-color: rgba(72,187,120,.5); }
+  .tag.chop { color: var(--maybe); border-color: rgba(236,201,75,.4); }
 
   /* Charts */
   .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 26px 0 10px; }
@@ -106,18 +109,18 @@
   </div>
 
   <div class="charts">
-    <div class="chart"><h3>Swell height <span>metres · smoothed over 1 hour</span></h3><div class="box"><canvas id="cHeight"></canvas></div><div class="legend" id="lgHeight"></div></div>
+    <div class="chart"><h3>Wave height <span>metres · buoys measure swell + wind chop together</span></h3><div class="box"><canvas id="cHeight"></canvas></div><div class="legend" id="lgHeight"></div></div>
     <div class="chart"><h3>Peak period <span>seconds · each dot a buoy reading · faded = wind chop</span></h3><div class="box"><canvas id="cPeriod"></canvas></div><div class="legend" id="lgPeriod"></div></div>
-    <div class="chart"><h3>Swell direction <span>coming from · green band = 70–110° · faded = wind chop</span></h3><div class="box"><canvas id="cSwellDir"></canvas></div><div class="legend" id="lgSwellDir"></div></div>
+    <div class="chart"><h3>Swell direction <span>coming from · shaded = Hawke's Bay swell window (NE–S), brighter = Awatoto 70–110° · faded = wind chop</span></h3><div class="box"><canvas id="cSwellDir"></canvas></div><div class="legend" id="lgSwellDir"></div></div>
     <div class="chart"><h3>Wind speed <span>knots · Clarke's Corner · green = offshore</span></h3><div class="box"><canvas id="cWind"></canvas></div><div class="legend" id="lgWind"></div></div>
-    <div class="chart"><h3>Wind direction <span>coming from · green band = SW to NW offshore</span></h3><div class="box"><canvas id="cWindDir"></canvas></div><div class="legend" id="lgWindDir"></div></div>
+    <div class="chart"><h3>Wind direction <span>coming from · hourly average · green band = SW to NW offshore</span></h3><div class="box"><canvas id="cWindDir"></canvas></div><div class="legend" id="lgWindDir"></div></div>
     <div class="chart"><h3>Tide <span>metres · LINZ prediction + port gauge</span></h3><div class="box"><canvas id="cTide"></canvas></div><div class="legend" id="lgTide"></div></div>
   </div>
 
   <footer>
     Data: Port of Napier WITS (buoys, wind, tide gauge), checked every <span id="pollMin">5</span> min ·
-    Tide predictions: LINZ · Forecast: Open-Meteo (dashed lines; forecast period converted to an estimated peak period).<br>
-    Spot calls use the <b id="primaryName">primary</b> buoy and the Clarke's Corner wind. Rules live in <code>config.py</code>.
+    Tide predictions: LINZ · Forecast: Open-Meteo (dashed lines: swell only, from the NE–S window; period converted to an estimated peak).<br>
+    Spot calls use the buoys when they read real swell, and the forecast swell when the buoys are reading wind chop. Wind from Clarke's Corner. Rules live in <code>config.py</code>.
   </footer>
 </div>
 
@@ -142,14 +145,24 @@ const ago = s => {
 const arrow = (deg, colour) => deg == null ? '' :
   `<svg class="arrow" viewBox="0 0 24 24" style="transform:rotate(${(deg + 180) % 360}deg)"><path d="M12 2 L18 20 L12 16 L6 20 Z" fill="${colour}"/></svg>`;
 const inRange = (d, lo, hi) => d != null && (lo <= hi ? d >= lo && d <= hi : d >= lo || d <= hi);
+const circMean = ds => {
+  const v = ds.filter(d => d != null);
+  if (!v.length) return null;
+  const s = v.reduce((a, d) => a + Math.sin(d * Math.PI / 180), 0), c = v.reduce((a, d) => a + Math.cos(d * Math.PI / 180), 0);
+  return (Math.atan2(s, c) * 180 / Math.PI + 360) % 360;
+};
+// Break a direction line where it wraps past N (e.g. 350 -> 10) so it doesn't draw a line across the chart.
+const wrapBreak = arr => arr.flatMap((p, i) => i && p.y != null && arr[i - 1].y != null && Math.abs(p.y - arr[i - 1].y) > 180
+  ? [{ x: (p.x + arr[i - 1].x) / 2, y: null }, p] : [p]);
 
 let D = null, H = null, rangeH = 48, aheadH = 24;
 const charts = {};
 
 // ── Top sections ────────────────────────────────────────────────────────────
 function renderSpots() {
-  document.getElementById('source').innerHTML = D.swell_source
-    ? `Spot calls read <b>${D.swell_source}</b> and Clarke's Corner wind.` : 'No recent buoy reading.';
+  const src = document.getElementById('source');
+  src.className = 'source' + (D.swell_source_kind && D.swell_source_kind !== 'buoy' ? ' chop' : '');
+  src.innerHTML = D.swell_source ? `Spot calls read: <b>${D.swell_source}</b>` : 'No recent buoy reading or forecast.';
   document.getElementById('spots').innerHTML = D.spots.map(s => {
     const label = { cooking: 'Cooking', maybe: 'Maybe', no: 'Not now' }[s.status];
     const wins = s.windows.filter(w => w.status === 'cooking').slice(0, 6);
@@ -170,7 +183,7 @@ function renderNow() {
   for (const b of Object.values(D.buoys)) {
     const r = b.latest;
     cards.push(`<div class="card">
-      <div class="label"><span class="swatch" style="background:${b.colour}"></span>${b.label} · ${b.id}<span class="age">${r ? ago(r.observed_at) : ''}</span></div>
+      <div class="label"><span class="swatch" style="background:${b.colour}"></span>${b.label} · ${b.id}${r ? (r.swell ? ' <span class="tag swell">swell</span>' : ' <span class="tag chop">wind chop</span>') : ''}<span class="age">${r ? ago(r.observed_at) : ''}</span></div>
       ${r ? `<div class="big">${fmt(r.wave_height, 2)}<small>m</small> ${fmt(r.peak_period)}<small>s</small></div>
       <div class="sub">${arrow(r.wave_direction, b.colour)} from ${compass(r.wave_direction)} ${fmt(r.wave_direction, 0)}°</div>
 ` : '<div class="sub">No reading in the last 6 hours</div>'}
@@ -204,8 +217,6 @@ function renderNow() {
   document.getElementById('statusText').textContent =
     s.last_success ? `Checked ${ago(s.last_success)}${health ? ' · port page not answering' : ''}` : 'Waiting for first reading…';
   document.getElementById('pollMin').textContent = D.config.poll_minutes;
-  const p = D.buoys[D.config.primary_buoy];
-  document.getElementById('primaryName').textContent = p ? `${p.label} (${p.id})` : D.config.primary_buoy;
 }
 
 // ── Charts ──────────────────────────────────────────────────────────────────
@@ -267,7 +278,6 @@ const dirAxis = { min: 0, max: 360, ticks: { stepSize: 45, callback: v => compas
 function renderCharts() {
   const buoyIds = Object.keys(D.buoys);
   const fc = aheadH === 0 ? H.forecast.filter(r => new Date(r.valid_time) <= new Date(H.now)) : H.forecast;
-  const factor = D.config.forecast_period_factor || 1.3;
   const GOOD = 'rgba(72,187,120,.12)';
 
   // Swell height
@@ -276,31 +286,31 @@ function renderCharts() {
     return line(pts(H.buoys[id] || [], 'wave_height'), b.colour,
       b.primary ? { fill: 'origin', backgroundColor: b.colour + '22' } : {});
   });
-  hSets.push(fcLine(pts(fc, 'wave_height', 'valid_time')));
+  hSets.push(fcLine(pts(fc, 'wave_height', 'valid_time'), { borderColor: 'rgba(203,213,224,.35)', borderDash: [1, 3] }));
+  hSets.push(fcLine(pts(fc, 'fc_swell_height', 'valid_time')));
   draw('cHeight', hSets, { beginAtZero: true, suggestedMax: 1.5, title: { display: false } },
     { a: hline(1.0, 'rgba(72,187,120,.7)', '1 m Awatoto'), b: hline(0.65, 'rgba(236,201,75,.6)', '0.65 m Waimārama') },
-    [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast', true]]);
+    [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast swell', true], ['rgba(203,213,224,.35)', 'Forecast incl. wind chop', true]]);
 
   // Period
-  const minP = D.config.swell_min_period;
   const raw = id => (H.buoy_raw[id] || []);
   const fade = (colour, ok) => ok ? colour : colour + '40';
-  const pSets = buoyIds.map(id => dirScatter(raw(id).map(r => ({ x: +new Date(r.t), y: r.peak_period })), D.buoys[id].colour,
-    { pointRadius: 3, pointBackgroundColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.y >= minP),
-      pointBorderColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.y >= minP) }));
-  pSets.push(fcLine(fc.map(r => ({ x: +new Date(r.valid_time), y: r.wave_period == null ? null : r.wave_period * factor }))));
+  const pSets = buoyIds.map(id => dirScatter(raw(id).map(r => ({ x: +new Date(r.t), y: r.peak_period, s: r.swell })), D.buoys[id].colour,
+    { pointRadius: 3, pointBackgroundColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.s),
+      pointBorderColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.s) }));
+  pSets.push(fcLine(pts(fc, 'fc_swell_period', 'valid_time')));
   draw('cPeriod', pSets, { beginAtZero: true, suggestedMax: 14 },
     { g: band(D.config.min_period, 30, GOOD), t: hline(D.config.min_period, 'rgba(72,187,120,.7)', '10 s') },
-    [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast (est. peak)', true]]);
+    [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast swell (est. peak)', true]]);
 
   // Swell direction
-  const [lo, hi] = D.config.swell_dir;
-  const sdSets = buoyIds.map(id => dirScatter(raw(id).map(r => ({ x: +new Date(r.t), y: r.wave_direction, p: r.peak_period })), D.buoys[id].colour,
-    { pointRadius: 3, pointBackgroundColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.p >= minP),
-      pointBorderColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.p >= minP) }));
-  sdSets.push(dirScatter(pts(fc, 'wave_direction', 'valid_time'), 'rgba(203,213,224,.55)', { pointStyle: 'line', pointRadius: 4, borderWidth: 1.5 }));
-  draw('cSwellDir', sdSets, dirAxis, { g: band(lo, hi, GOOD) },
-    [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast', true]]);
+  const [lo, hi] = D.config.swell_dir, [wLo, wHi] = D.config.swell_window;
+  const sdSets = buoyIds.map(id => dirScatter(raw(id).map(r => ({ x: +new Date(r.t), y: r.wave_direction, s: r.swell })), D.buoys[id].colour,
+    { pointRadius: 3, pointBackgroundColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.s),
+      pointBorderColor: ctx => fade(D.buoys[id].colour, ctx.raw && ctx.raw.s) }));
+  sdSets.push(fcLine(wrapBreak(pts(fc, 'fc_swell_direction', 'valid_time'))));
+  draw('cSwellDir', sdSets, dirAxis, { w: band(wLo, wHi, 'rgba(72,187,120,.07)'), g: band(lo, hi, GOOD) },
+    [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast swell', true]]);
 
   // Wind speed (segments coloured offshore/onshore)
   const [oLo, oHi] = D.config.offshore_wind;
@@ -317,11 +327,16 @@ function renderCharts() {
     [[css('--good'), 'Offshore'], [css('--maybe'), 'Light'], [css('--bad'), 'Onshore'], ['rgba(144,205,244,.35)', 'Gust'], ['#cbd5e0', 'Forecast', true]]);
 
   // Wind direction
-  const wdPts = H.wind.filter(p => !p.gap).map(p => ({ x: +new Date(p.t), y: p.clarke_direction }));
+  const hours = new Map();
+  H.wind.filter(p => !p.gap && p.clarke_direction != null).forEach(p => {
+    const h = Math.floor(+new Date(p.t) / 3600e3);
+    (hours.get(h) || hours.set(h, []).get(h)).push(p.clarke_direction);
+  });
+  const wdPts = [...hours].map(([h, ds]) => ({ x: (h + 0.5) * 3600e3, y: circMean(ds) }));
+  const wdCol = ctx => inRange(ctx.raw && ctx.raw.y, oLo, oHi) ? css('--good') : css('--wind');
   draw('cWindDir', [
-    dirScatter(wdPts, css('--wind'), { pointBackgroundColor: ctx => inRange(ctx.raw && ctx.raw.y, oLo, oHi) ? css('--good') : css('--wind'),
-                                       pointBorderColor: ctx => inRange(ctx.raw && ctx.raw.y, oLo, oHi) ? css('--good') : css('--wind') }),
-    dirScatter(pts(fc, 'wind_direction', 'valid_time'), 'rgba(203,213,224,.55)', { pointStyle: 'line', pointRadius: 4, borderWidth: 1.5 }),
+    line(wrapBreak(wdPts), 'rgba(144,205,244,.35)', { borderWidth: 1.2, pointRadius: 3.2, pointBackgroundColor: wdCol, pointBorderColor: wdCol }),
+    fcLine(wrapBreak(pts(fc, 'wind_direction', 'valid_time'))),
   ], dirAxis, { g: band(oLo, oHi, GOOD) },
     [[css('--good'), 'Offshore (SW–NW)'], [css('--wind'), 'Other'], ['#cbd5e0', 'Forecast', true]]);
 

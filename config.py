@@ -27,13 +27,24 @@ PRIMARY_BUOY = os.environ.get('PRIMARY_BUOY', 'TAS06922')
 # Readings at or above this period count as swell (below it is wind chop).
 SWELL_MIN_PERIOD = 8.0
 
+# ── Hawke's Bay swell window ──
+# Open-ocean swell only reaches Hawke's Bay from the NE round through E to the S.
+# The buoy reports ONE average direction for everything on the water, so a strong
+# NW wind drags that average out of this window even when there's real swell under it.
+SWELL_WINDOW = (45, 185)     # NE to S, plus 5 deg because the buoy reads southerlies poorly
+# The forecast "shows real swell" when a swell train inside the window is at least this big.
+# Used to decide whether an out-of-window buoy reading is chop on top of swell, or just chop.
+REAL_SWELL_MIN_HEIGHT = 0.4  # metres
+REAL_SWELL_MIN_PERIOD = 8.0  # seconds (estimated peak)
+
 # ── Forecast location (Open-Meteo, free, no key) ──
 # A point just off Awatoto, so the model sees open ocean.
 FORECAST_LAT = -39.55
 FORECAST_LON = 177.00
-# The forecast gives a MEAN wave period; the buoy reports PEAK period, which runs
-# higher. Forecast periods are multiplied by this before the spot rules see them.
-# Rough starting value: check it against stored buoy-vs-forecast data after a few weeks.
+# The forecast gives each swell train's MEAN period; the buoy reports PEAK period, which
+# runs higher. Forecast swell periods are multiplied by this before the rules see them.
+# NOT CALIBRATED: a starting guess. Check it against stored buoy-vs-forecast data after
+# a few weeks of good easterly swell.
 FORECAST_PERIOD_FACTOR = 1.3
 
 # ── Wind groups ──

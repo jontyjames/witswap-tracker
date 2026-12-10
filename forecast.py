@@ -20,7 +20,9 @@ def fetch():
               'timezone': 'Pacific/Auckland', 'past_days': 2, 'forecast_days': 4}
     marine = requests.get(MARINE_URL, params={
         **common, 'hourly': 'swell_wave_height,swell_wave_period,swell_wave_direction,'
-                                    'wave_height,wave_period,wave_direction'},
+                            'secondary_swell_wave_height,secondary_swell_wave_period,'
+                            'secondary_swell_wave_direction,wind_wave_height,'
+                            'wave_height,wave_period,wave_direction'},
         timeout=20)
     marine.raise_for_status()
     weather = requests.get(WEATHER_URL, params={
@@ -38,6 +40,10 @@ def fetch():
             'swell_height': m['swell_wave_height'][i],
             'swell_period': m['swell_wave_period'][i],
             'swell_direction': m['swell_wave_direction'][i],
+            'secondary_swell_height': m['secondary_swell_wave_height'][i],
+            'secondary_swell_period': m['secondary_swell_wave_period'][i],
+            'secondary_swell_direction': m['secondary_swell_wave_direction'][i],
+            'wind_wave_height': m['wind_wave_height'][i],
             'wave_height': m['wave_height'][i],
             'wave_period': m['wave_period'][i],
             'wave_direction': m['wave_direction'][i],

@@ -87,12 +87,33 @@ def evaluate(spot, c, when):
     return {'status': status, 'checks': checks}
 
 
+def forecast_swell(r):
+    """The swell in a forecast row, ignoring wind chop and anything outside the Hawke's Bay window.
+
+    Open-Meteo splits the sea into a primary swell, a secondary swell and wind waves.
+    Returns {'height', 'period', 'direction'}: the combined height of the swell trains
+    inside the window, with period (as an estimated peak) and direction from the biggest.
+    """
+    trains = [(r.get(f'{k}_height'), r.get(f'{k}_period'), r.get(f'{k}_direction'))
+              for k in ('swell', 'secondary_swell')]
+    trains = [t for t in trains if t[0] and in_range(t[2], *config.SWELL_WINDOW)]
+    if not trains:
+        return {'height': 0.0, 'period': None, 'direction': None}
+    big = max(trains, key=lambda t: t[0])
+    return {'height': round(sum(t[0] ** 2 for t in trains) ** 0.5, 2),
+            'period': round(big[1] * config.FORECAST_PERIOD_FACTOR, 1) if big[1] else None,
+            'direction': big[2]}
+
+
+def is_real_swell(sw):
+    """Does this forecast swell count as real, surfable swell?"""
+    return bool(sw and sw['height'] >= config.REAL_SWELL_MIN_HEIGHT
+                and (sw['period'] or 0) >= config.REAL_SWELL_MIN_PERIOD)
+
+
 def forecast_conditions(r):
     """Forecast row -> the same shape the rules use for live buoy data."""
-    p = r.get('wave_period')
-    return {'height': r.get('wave_height'),
-            'period': p * config.FORECAST_PERIOD_FACTOR if p is not None else None,
-            'direction': r.get('wave_direction'),
+    return {**forecast_swell(r),
             'wind_speed': r.get('wind_speed'), 'wind_direction': r.get('wind_direction')}
 
 
@@ -105,14 +126,15 @@ def windows(spot, forecast_rows, start, hours):
         if t < start - timedelta(hours=1) or t > end:
             continue
         daylight = config.DAYLIGHT[0] <= t.hour < config.DAYLIGHT[1]
-        res = evaluate(spot, forecast_conditions(r), t) if daylight else None
+        cond = forecast_conditions(r)
+        res = evaluate(spot, cond, t) if daylight else None
         status = res['status'] if res else 'no'
         if status in ('cooking', 'maybe'):
             if cur and cur['end'] == t and cur['status'] == status:
                 cur['end'] = t + timedelta(hours=1)
             else:
                 cur = {'start': t, 'end': t + timedelta(hours=1), 'status': status,
-                       'swell': r['wave_height'], 'period': forecast_conditions(r)['period'],
+                       'swell': cond['height'], 'period': cond['period'],
                        'wind': f"{compass(r['wind_direction'])} {r['wind_speed']:.0f} kn"
                        if r['wind_speed'] is not None else ''}
                 out.append(cur)

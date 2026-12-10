@@ -150,6 +150,84 @@ def refresh_forecast():
 
 # ── Live conditions + spots ──────────────────────────────────────────────────
 
+def is_swell_reading(r):
+    """A buoy reading that looks like real swell: long period, from inside the swell window."""
+    return ((r.get('peak_period') or 0) >= config.SWELL_MIN_PERIOD
+            and rules.in_range(r.get('wave_direction'), *config.SWELL_WINDOW))
+
+
+def forecast_now(t):
+    """The forecast hour closest to t (within 90 min), or None."""
+    rows = [r for r in current_forecast()
+            if abs((r['valid_time'] - t).total_seconds()) <= 90 * 60]
+    return min(rows, key=lambda r: abs((r['valid_time'] - t).total_seconds()), default=None)
+
+
+def _fmt(v, unit, n):
+    return f'{v:.{n}f} {unit}' if v is not None else f'? {unit}'
+
+
+def pick_swell(rows_by_buoy, fc_swell, t):
+    """Decide what swell the spot calls should use.
+
+    The buoy gives three numbers that don't describe one wave train: height is everything
+    on the water, peak period is the strongest band (often a small swell under the chop),
+    and direction is an average that a strong wind drags towards the chop. So:
+      - long period AND direction inside the swell window   -> trust the buoy ('buoy')
+      - long period, direction outside, forecast shows real swell
+            -> chop on top of real swell: buoy period, forecast height + direction ('chop-skewed')
+      - otherwise the buoy is reading wind chop             -> use the forecast swell ('forecast')
+    """
+    real = rules.is_real_swell(fc_swell)
+    best = None
+    for bid, rows in rows_by_buoy.items():
+        latest = rows[-1]
+        if parse_ts(latest['observed_at']) < t - timedelta(hours=3):
+            continue  # buoy has gone quiet
+        cutoff = parse_ts(latest['observed_at']) - timedelta(minutes=90)
+        recent = [r for r in rows if parse_ts(r['observed_at']) >= cutoff]
+        clean = [r for r in recent if is_swell_reading(r)]
+        long_p = [r for r in recent if (r.get('peak_period') or 0) >= config.SWELL_MIN_PERIOD]
+        if clean:
+            r = clean[-1]
+            cand = {'kind': 'buoy', 'height': r['wave_height'], 'period': r['peak_period'],
+                    'direction': r['wave_direction']}
+        elif long_p and real:
+            r = long_p[-1]
+            cand = {'kind': 'chop-skewed', 'height': fc_swell['height'], 'period': r['peak_period'],
+                    'direction': fc_swell['direction'], 'buoy_direction': r['wave_direction']}
+        else:
+            continue
+        cand['buoy_id'] = bid
+        rank = (cand['kind'] == 'buoy', cand['period'] or 0, bid == config.PRIMARY_BUOY)
+        if not best or rank > best[0]:
+            best = (rank, cand)
+    if best:
+        return best[1]
+    if fc_swell:
+        chop_dirs = sorted({rules.compass(rows[-1].get('wave_direction')) for rows in rows_by_buoy.values()})
+        return {'kind': 'forecast', 'buoy_id': None, **fc_swell, 'buoy_direction_text': '/'.join(chop_dirs)}
+    return None
+
+
+def describe_swell(sw):
+    if not sw:
+        return None
+    if sw['kind'] == 'forecast':
+        chop = f" ({sw['buoy_direction_text']})" if sw.get('buoy_direction_text') else ''
+        if not sw['period']:
+            return f"No swell from the NE to S window in the forecast. The buoys are reading wind chop{chop}."
+        return (f"Forecast swell: {_fmt(sw['height'], 'm', 1)}, {_fmt(sw['period'], 's', 0)} "
+                f"from {rules.compass(sw['direction'])}. The buoys are reading wind chop{chop}, not swell.")
+    label = config.BUOYS.get(sw['buoy_id'], {'label': sw['buoy_id']})['label']
+    if sw['kind'] == 'chop-skewed':
+        return (f"{label} period {_fmt(sw['period'], 's', 1)}, with height and direction from the "
+                f"forecast ({_fmt(sw['height'], 'm', 1)} from {rules.compass(sw['direction'])}): wind chop "
+                f"is pulling the buoy's direction to {rules.compass(sw.get('buoy_direction'))}.")
+    return (f"{label} ({sw['buoy_id']}): {_fmt(sw['period'], 's', 1)} from "
+            f"{rules.compass(sw['direction'])}, {_fmt(sw['height'], 'm', 2)}")
+
+
 def live_conditions():
     t = now_nz()
     station = store.station_since(t - timedelta(minutes=30))
@@ -160,36 +238,14 @@ def live_conditions():
         by_buoy[r['buoy_id']] = r
         rows_by_buoy.setdefault(r['buoy_id'], []).append(r)
 
-    # The buoys' peak period flips between the ground swell (e.g. 14 s from E) and the
-    # wind chop on top of it (3 s from NW). For the spot calls we want the swell, so use
-    # the most recent long-period reading from the last 90 min, on whichever buoy shows it.
-    swell = None
-    for bid, rows in rows_by_buoy.items():
-        latest = rows[-1]
-        cutoff = parse_ts(latest['observed_at']) - timedelta(minutes=90)
-        long_p = [r for r in rows if parse_ts(r['observed_at']) >= cutoff
-                  and (r.get('peak_period') or 0) >= config.SWELL_MIN_PERIOD]
-        pick = long_p[-1] if long_p else latest
-        cand = {'buoy_id': bid, 'height': latest['wave_height'], 'period': pick['peak_period'],
-                'direction': pick['wave_direction'], 'observed_at': pick['observed_at']}
-        if parse_ts(latest['observed_at']) < t - timedelta(hours=3):
-            continue
-        if not swell or (cand['period'] or 0) > (swell['period'] or 0) or (
-                bid == config.PRIMARY_BUOY and cand['period'] == swell['period']):
-            swell = cand
-    source = None
-    if swell:
-        meta = config.BUOYS.get(swell['buoy_id'], {'label': swell['buoy_id']})
-        p, h = swell['period'], swell['height']
-        source = (f"{meta['label']} ({swell['buoy_id']}): "
-                  f"{f'{p:.1f} s' if p is not None else 'period ?'} from "
-                  f"{rules.compass(swell['direction'])}, "
-                  f"{f'{h:.2f} m' if h is not None else 'height ?'}")
+    fc = forecast_now(t)
+    swell = pick_swell(rows_by_buoy, rules.forecast_swell(fc) if fc else None, t)
     return {
         'time': t,
         'station': station[-1] if station else None,
         'buoys': by_buoy,
-        'source': source,
+        'source': describe_swell(swell),
+        'source_kind': swell and swell['kind'],
         'eval': {
             'height': swell and swell['height'],
             'period': swell and swell['period'],
@@ -227,7 +283,11 @@ def spots_now(live=None):
 
 def check_alerts():
     t = now_nz()
-    for spot in spots_now():
+    live = live_conditions()
+    note = {'forecast': ' (from the forecast: buoys are reading wind chop)',
+            'chop-skewed': ' (buoy period, forecast direction: wind chop on the buoy)'
+            }.get(live['source_kind'], '')
+    for spot in spots_now(live):
         prev = store.get_spot_state(spot['id'])
         prev_status = prev['status'] if prev else None
         since = prev['since'] if prev and prev_status == spot['status'] else iso_utc(t)
@@ -238,7 +298,7 @@ def check_alerts():
                 hours=config.ALERT_COOLDOWN_HOURS)
             daylight = config.DAYLIGHT[0] <= t.hour < config.DAYLIGHT[1]
             if settled and cooled and daylight:
-                detail = ', '.join(c['detail'] for c in spot['checks'])
+                detail = ', '.join(c['detail'] for c in spot['checks']) + note
                 if alerts.send(f"{spot['name']} could be cooking", detail,
                                priority='high', tags='ocean,surfer'):
                     last_alert = iso_utc(t)
@@ -273,7 +333,8 @@ def dashboard():
     for bid, meta in config.BUOYS.items():
         r = live['buoys'].get(bid)
         buoys[bid] = {**meta, 'id': bid, 'primary': bid == config.PRIMARY_BUOY,
-                      'latest': r and {**r, 'compass': rules.compass(r.get('wave_direction'))}}
+                      'latest': r and {**r, 'compass': rules.compass(r.get('wave_direction')),
+                                       'swell': is_swell_reading(r)}}
     st = live['station']
     return jsonify({
         'now': t.isoformat(),
@@ -284,8 +345,9 @@ def dashboard():
         'tide_events': tides.events_between(t - timedelta(hours=1), t + timedelta(hours=26)),
         'spots': spots_now(live),
         'swell_source': live['source'],
+        'swell_source_kind': live['source_kind'],
         'config': {
-            'swell_min_period': config.SWELL_MIN_PERIOD,
+            'swell_min_period': config.SWELL_MIN_PERIOD, 'swell_window': config.SWELL_WINDOW,
             'offshore_wind': config.OFFSHORE_WIND, 'light_wind': config.LIGHT_WIND_KN,
             'swell_dir': config.SPOTS[0]['swell_dir'], 'min_period': config.SPOTS[0]['min_period'],
             'history_hours': config.HISTORY_HOURS, 'forecast_hours': config.FORECAST_HOURS,
@@ -316,13 +378,18 @@ def history():
     buoys = {bid: with_gaps(rolling(rows, 60, ['wave_height']), 120)
              for bid, rows in buoy_series.items()}
     buoy_raw = {bid: [{'t': r['_t'].isoformat(), 'peak_period': r['peak_period'],
-                       'wave_direction': r['wave_direction'], 'wave_height': r['wave_height']}
+                       'wave_direction': r['wave_direction'], 'wave_height': r['wave_height'],
+                       'swell': is_swell_reading(r)}
                       for r in rows] for bid, rows in buoy_series.items()}
 
     fc = [{**r, 'valid_time': parse_ts(r['valid_time']).isoformat()}
           for r in store.forecast_between(since, t + timedelta(hours=config.FORECAST_HOURS))]
     if not fc and forecast_cache:
         fc = [{**r, 'valid_time': r['valid_time'].isoformat()} for r in forecast_cache]
+    for r in fc:  # the swell the rules see: in-window trains only, period as estimated peak
+        sw = rules.forecast_swell(r)
+        r.update({'fc_swell_height': sw['height'], 'fc_swell_period': sw['period'],
+                  'fc_swell_direction': sw['direction']})
 
     return jsonify({
         'now': t.isoformat(),

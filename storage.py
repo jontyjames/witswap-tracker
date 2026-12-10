@@ -21,6 +21,8 @@ STATION_FIELDS = ['spur_speed', 'spur_direction', 'spur_gust',
                   'tide_height', 'w1', 'w6m']
 BUOY_FIELDS = ['wave_height', 'wave_direction', 'peak_period']
 FORECAST_FIELDS = ['swell_height', 'swell_period', 'swell_direction',
+                   'secondary_swell_height', 'secondary_swell_period',
+                   'secondary_swell_direction', 'wind_wave_height',
                    'wave_height', 'wave_period', 'wave_direction',
                    'wind_speed', 'wind_direction', 'wind_gust']
 
@@ -125,12 +127,19 @@ class SQLiteStore:
             create table if not exists forecast_hourly (
               valid_time text, issued_on text,
               swell_height real, swell_period real, swell_direction real,
+              secondary_swell_height real, secondary_swell_period real,
+              secondary_swell_direction real, wind_wave_height real,
               wave_height real, wave_period real, wave_direction real,
               wind_speed real, wind_direction real, wind_gust real,
               primary key (valid_time, issued_on));
             create table if not exists spot_state (
               spot text primary key, status text, since text, last_alert_at text);
             ''')
+            # Columns added after the first release: add them to older local files.
+            have = {r['name'] for r in c.execute('pragma table_info(forecast_hourly)')}
+            for col in FORECAST_FIELDS:
+                if col not in have:
+                    c.execute(f'alter table forecast_hourly add column {col} real')
 
     @contextmanager
     def _conn(self):
