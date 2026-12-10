@@ -354,7 +354,7 @@ def dashboard():
             'poll_minutes': config.POLL_MINUTES, 'primary_buoy': config.PRIMARY_BUOY,
             'forecast_period_factor': config.FORECAST_PERIOD_FACTOR,
         },
-        'status': {**status, 'storage': store.name},
+        'status': {**status, **tracker_health()},
     })
 
 
@@ -404,14 +404,20 @@ def history():
     })
 
 
+def tracker_health():
+    """Health from the saved data, not this process's counters: on Render the polling can run
+    in a different process from the one answering web requests."""
+    rows = store.station_since(now_nz() - timedelta(hours=3))
+    last = rows[-1]['fetched_at'] if rows else None
+    age = (now_nz() - parse_ts(last)).total_seconds() / 60 if last else None
+    health = ('healthy' if age is not None and age <= config.POLL_MINUTES * 3
+              else 'degraded' if age is not None and age <= 60 else 'unhealthy')
+    return {'health': health, 'last_reading': last, 'storage': store.name}
+
+
 @app.route('/api/status')
 def api_status():
-    health = 'healthy'
-    if status['consecutive_errors'] >= 5:
-        health = 'unhealthy'
-    elif status['consecutive_errors'] >= 2:
-        health = 'degraded'
-    return jsonify({'health': health, 'storage': store.name, **status})
+    return jsonify({**status, **tracker_health()})
 
 
 # ── Start ────────────────────────────────────────────────────────────────────

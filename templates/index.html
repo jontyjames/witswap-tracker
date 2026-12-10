@@ -212,10 +212,10 @@ function renderNow() {
   document.getElementById('now').innerHTML = cards.join('');
 
   const s = D.status, dot = document.getElementById('dot');
-  const health = s.consecutive_errors >= 5 ? 'unhealthy' : s.consecutive_errors >= 2 ? 'degraded' : '';
+  const health = s.health === 'healthy' ? '' : s.health;
   dot.className = 'dot ' + health;
   document.getElementById('statusText').textContent =
-    s.last_success ? `Checked ${ago(s.last_success)}${health ? ' · port page not answering' : ''}` : 'Waiting for first reading…';
+    s.last_reading ? `Last reading ${ago(s.last_reading)}${health ? ' · port page not answering' : ''}` : 'Waiting for first reading…';
   document.getElementById('pollMin').textContent = D.config.poll_minutes;
 }
 
