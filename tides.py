@@ -3,6 +3,7 @@
 Refresh each year from:
 https://static.charts.linz.govt.nz/tide-tables/maj-ports/csv/Napier%20YYYY.csv
 """
+import bisect
 import csv
 import glob
 import math
@@ -13,6 +14,9 @@ from zoneinfo import ZoneInfo
 NZ_TZ = ZoneInfo('Pacific/Auckland')
 _DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 _EVENTS = None
+_TIMES = None      # event times, for binary search
+_HIGHS = None      # high-tide events only
+_HIGH_TIMES = None
 
 
 def _load():
@@ -37,18 +41,32 @@ def _load():
 
 
 def events():
-    global _EVENTS
+    global _EVENTS, _TIMES, _HIGHS, _HIGH_TIMES
     if _EVENTS is None:
-        _EVENTS = _load()
+        loaded = _load()
+        _TIMES = [e[0] for e in loaded]
+        _HIGHS = [e for e in loaded if e[2] == 'high']
+        _HIGH_TIMES = [e[0] for e in _HIGHS]
+        _EVENTS = loaded  # set last, so another thread never sees half-built indexes
     return _EVENTS
 
 
 def _bracket(t):
+    """The tide events either side of t, or (None, None) outside the tables."""
     ev = events()
-    for i in range(len(ev) - 1):
-        if ev[i][0] <= t < ev[i + 1][0]:
-            return ev[i], ev[i + 1]
+    i = bisect.bisect_right(_TIMES, t) - 1
+    if 0 <= i < len(ev) - 1:
+        return ev[i], ev[i + 1]
     return None, None
+
+
+def _nearest_high(t):
+    """The high tide closest to t (within a day), or None."""
+    events()
+    i = bisect.bisect_left(_HIGH_TIMES, t)
+    near = [e for e in _HIGHS[max(i - 1, 0):i + 1]
+            if abs((e[0] - t).total_seconds()) < 86400]
+    return min(near, key=lambda e: abs((e[0] - t).total_seconds()), default=None)
 
 
 def height_at(t):
@@ -60,13 +78,11 @@ def height_at(t):
 
 
 def state_at(t):
-    """{'rising': bool, 'prev': event, 'next': event, 'hours_to_high': float, ...}"""
+    """{'rising', 'prev', 'next', 'hours_from_high' (negative = before high), 'height'}"""
     a, b = _bracket(t)
     if not a:
         return None
-    ev = events()
-    nearest_high = min((e for e in ev if e[2] == 'high' and abs((e[0] - t).total_seconds()) < 86400),
-                       key=lambda e: abs((e[0] - t).total_seconds()), default=None)
+    nearest_high = _nearest_high(t)
     return {
         'rising': a[2] == 'low',
         'prev': {'time': a[0].isoformat(), 'height': a[1], 'type': a[2]},

@@ -180,8 +180,11 @@ def live_conditions():
     source = None
     if swell:
         meta = config.BUOYS.get(swell['buoy_id'], {'label': swell['buoy_id']})
-        source = (f"{meta['label']} ({swell['buoy_id']}): {swell['period']:.1f} s from "
-                  f"{rules.compass(swell['direction'])}, {swell['height']:.2f} m")
+        p, h = swell['period'], swell['height']
+        source = (f"{meta['label']} ({swell['buoy_id']}): "
+                  f"{f'{p:.1f} s' if p is not None else 'period ?'} from "
+                  f"{rules.compass(swell['direction'])}, "
+                  f"{f'{h:.2f} m' if h is not None else 'height ?'}")
     return {
         'time': t,
         'station': station[-1] if station else None,
@@ -197,15 +200,28 @@ def live_conditions():
     }
 
 
+def current_forecast():
+    """The hourly forecast: from memory, or from storage if the last fetch failed (e.g. after a restart)."""
+    global forecast_cache
+    if not forecast_cache:
+        t = now_nz()
+        try:
+            rows = store.forecast_between(t - timedelta(hours=2), t + timedelta(hours=config.FORECAST_HOURS))
+            forecast_cache = [{**r, 'valid_time': parse_ts(r['valid_time'])} for r in rows]
+        except Exception as e:
+            logger.warning('Stored forecast unavailable: %s', e)
+    return forecast_cache
+
+
 def spots_now(live=None):
     live = live or live_conditions()
+    fc = current_forecast()
     out = []
     start = now_nz().replace(minute=0, second=0, microsecond=0)
     for spot in config.SPOTS:
         res = rules.evaluate(spot, live['eval'], live['time'])
         out.append({'id': spot['id'], 'name': spot['name'], 'note': spot['note'],
-                    **res, 'windows': rules.windows(spot, forecast_cache, start,
-                                                    config.FORECAST_HOURS)})
+                    **res, 'windows': rules.windows(spot, fc, start, config.FORECAST_HOURS)})
     return out
 
 
@@ -334,17 +350,18 @@ def api_status():
 # ── Start ────────────────────────────────────────────────────────────────────
 
 if os.environ.get('RUN_SCHEDULER', 'true').lower() == 'true':
-    scheduler = BackgroundScheduler(timezone=NZ_TZ, job_defaults={'coalesce': True,
-                                                                  'max_instances': 1})
-    scheduler.add_job(poll, 'interval', minutes=config.POLL_MINUTES, id='poll')
-    scheduler.add_job(refresh_forecast, 'interval', hours=1, id='forecast')
+    scheduler = BackgroundScheduler(timezone=NZ_TZ, job_defaults={
+        'coalesce': True, 'max_instances': 1, 'misfire_grace_time': 300})
+    # First runs happen straight away, in the background, so the web server starts instantly.
+    started = now_nz()
+    scheduler.add_job(refresh_forecast, 'interval', hours=1, id='forecast', next_run_time=started)
+    scheduler.add_job(poll, 'interval', minutes=config.POLL_MINUTES, id='poll',
+                      next_run_time=started + timedelta(seconds=5))
     scheduler.add_job(store.cleanup, 'interval', hours=6, id='cleanup')
     scheduler.add_job(morning_digest, 'cron', hour=config.DIGEST_HOUR, minute=0, id='digest')
     scheduler.start()
-    atexit.register(lambda: scheduler.shutdown(wait=False))
+    atexit.register(lambda: scheduler.running and scheduler.shutdown(wait=False))
     logger.info('Scheduler: poll every %d min, forecast hourly', config.POLL_MINUTES)
-    refresh_forecast()
-    poll()
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))

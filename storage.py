@@ -7,9 +7,12 @@ import os
 import sqlite3
 import logging
 import threading
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 logger = logging.getLogger(__name__)
 
@@ -31,25 +34,30 @@ class SupabaseStore:
 
     def __init__(self, url, key):
         self.base = url.rstrip('/') + '/rest/v1'
-        self.headers = {'apikey': key, 'Content-Type': 'application/json'}
+        # One pooled connection, retried with backoff on blips. Every write is an upsert,
+        # so repeating one is safe.
+        self.http = requests.Session()
+        retry = Retry(total=3, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504),
+                      allowed_methods=None, raise_on_status=False)
+        self.http.mount('https://', HTTPAdapter(max_retries=retry))
+        self.http.headers.update({'apikey': key, 'Content-Type': 'application/json'})
         if key.startswith('eyJ'):  # legacy JWT service_role key
-            self.headers['Authorization'] = f'Bearer {key}'
+            self.http.headers['Authorization'] = f'Bearer {key}'
 
     def _post(self, table, rows, on_conflict, merge=False):
         if not rows:
             return
         prefer = 'resolution=merge-duplicates' if merge else 'resolution=ignore-duplicates'
-        r = requests.post(f'{self.base}/{table}', params={'on_conflict': on_conflict},
-                          headers={**self.headers, 'Prefer': f'{prefer},return=minimal'},
-                          json=rows, timeout=15)
+        r = self.http.post(f'{self.base}/{table}', params={'on_conflict': on_conflict},
+                           headers={'Prefer': f'{prefer},return=minimal'}, json=rows, timeout=15)
         r.raise_for_status()
 
     def _get(self, table, params):
         out, offset, page = [], 0, 1000
         while True:
-            r = requests.get(f'{self.base}/{table}', params=params,
-                             headers={**self.headers, 'Range-Unit': 'items',
-                                      'Range': f'{offset}-{offset + page - 1}'}, timeout=15)
+            r = self.http.get(f'{self.base}/{table}', params=params,
+                              headers={'Range-Unit': 'items',
+                                       'Range': f'{offset}-{offset + page - 1}'}, timeout=15)
             r.raise_for_status()
             rows = r.json()
             out.extend(rows)
@@ -124,20 +132,23 @@ class SQLiteStore:
               spot text primary key, status text, since text, last_alert_at text);
             ''')
 
+    @contextmanager
     def _conn(self):
-        c = sqlite3.connect(self.path)
-        c.row_factory = sqlite3.Row
-        return c
+        """Locked connection that commits on success and is always closed."""
+        with self.lock, closing(sqlite3.connect(self.path)) as c:
+            c.row_factory = sqlite3.Row
+            with c:
+                yield c
 
     def _insert(self, table, row, replace=False):
         cols = list(row.keys())
         verb = 'insert or replace' if replace else 'insert or ignore'
-        with self.lock, self._conn() as c:
+        with self._conn() as c:
             c.execute(f'{verb} into {table} ({",".join(cols)}) values ({",".join("?" * len(cols))})',
                       [row[k] for k in cols])
 
     def _select(self, sql, args=()):
-        with self.lock, self._conn() as c:
+        with self._conn() as c:
             return [dict(r) for r in c.execute(sql, args).fetchall()]
 
     def save_station(self, row):
@@ -178,7 +189,7 @@ class SQLiteStore:
 
     def cleanup(self):
         cutoff = _iso(datetime.now(timezone.utc) - timedelta(days=7))
-        with self.lock, self._conn() as c:
+        with self._conn() as c:
             c.execute('delete from station_readings where observed_at<?', (cutoff,))
             c.execute('delete from buoy_readings where observed_at<?', (cutoff,))
             c.execute('delete from forecast_hourly where valid_time<?', (cutoff,))

@@ -18,7 +18,6 @@ and sends phone alerts through ntfy when a spot switches on.
 | `forecast.py` | Open-Meteo swell + wind forecast (free, no key) |
 | `alerts.py` | ntfy phone notifications |
 | `storage.py` | Supabase if configured, otherwise local SQLite |
-| `backfill.py` | One-off: copy history from an older deployment's `/api/data` |
 | `app.py` | Flask app, scheduler, API |
 
 ## Render environment variables
