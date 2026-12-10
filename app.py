@@ -220,7 +220,8 @@ def check_alerts():
             settled = (t - parse_ts(since)) >= timedelta(minutes=config.POLL_MINUTES * 1.5)
             cooled = not last_alert or (t - parse_ts(last_alert)) >= timedelta(
                 hours=config.ALERT_COOLDOWN_HOURS)
-            if settled and cooled:
+            daylight = config.DAYLIGHT[0] <= t.hour < config.DAYLIGHT[1]
+            if settled and cooled and daylight:
                 detail = ', '.join(c['detail'] for c in spot['checks'])
                 if alerts.send(f"{spot['name']} could be cooking", detail,
                                priority='high', tags='ocean,surfer'):
