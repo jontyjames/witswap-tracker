@@ -1,0 +1,40 @@
+# Next: coastline read + seabed (swell propagation) analysis
+
+Saved 20 Dec 2026. Pick up from here.
+
+## Why
+
+South swells sometimes push up the coast. On those days Waimārama and Ocean Beach stay small, but Mohaka and Wairoa river mouths, Mahia, and sometimes Stingray Bay get waves. Mates surfed a swell that the tracker didn't flag. Goal: understand and map how each swell angle travels up the coast and which spots it reaches.
+
+## What live data exists (checked 20 Dec 2026)
+
+| Location | Buoy | Live? | Usable? |
+|---|---|---|---|
+| Napier | TAS00170 (Port of Napier), `weatherapi.napierport.co.nz` | Yes, 30 min | Already in the tracker |
+| Gisborne | TAS09811 TRIAXYS (Eastland Port, off the breakwater) | Yes, refreshes every few min | Only as an image: `https://eastlandport.nz/shipping/enview/triaxis.jpg` (Hs, Hmax, mean and peak period, breakwater and Poverty Bay wind). Could ask Eastland Port for a data feed |
+| Wellington / Baring Head | Several | Public feed stopped 2020–2023 (GW Hilltop `hilltop.gw.govt.nz/Data.hts`) | No; live data goes only to councils and ports |
+| Hawke Bay HAWQi (HBRC) | Water-quality buoy | Wind and temp only, stalled since 15 Dec | No waves |
+| Castlepoint, Mahia, Wairoa, Mohaka | None | — | — |
+
+Surf-forecast.com lists no buoys between Tory Channel and the Bay of Plenty.
+
+## Plan already offered (not started)
+
+"Virtual buoys": Open-Meteo marine forecast at about 6 points (Castlepoint, Cape Turnagain, Waimārama, Mohaka/Wairoa, Mahia, Gisborne), shown as a coastline strip. Napier and Gisborne buoys act as reality checks. Gisborne image embedded. New spot cards with alerts for Mohaka, Wairoa and Stingray Bay (Jonty to give rules for each). Log it all so it can be tuned against days people actually surfed.
+
+## Tomorrow: seabed analysis
+
+Question: how does the seabed (shelf width, canyons, Lachlan Ridge, Mahia Peninsula, Cape Kidnappers) bend each swell angle (S, SE, E, NE) and decide which spots it reaches?
+
+Candidate data to check (not yet verified):
+- GEBCO global bathymetry grid (free, ~450 m)
+- Earth Sciences NZ (ex-NIWA) NZ regional bathymetry grid
+- LINZ nautical charts and depth data
+- Any HBRC or Eastland seabed mapping around Hawke Bay and Poverty Bay
+
+Possible outputs:
+- A bathymetry map of the coast from Cook Strait to Gisborne, with the spots marked
+- Wave rays (refraction) for each swell direction and period, showing where energy focuses or gets shadowed
+- A simple table: swell direction + period → which spots light up, to feed into the alert rules
+
+Still open from before: Stingray Bay, high or low tide?
