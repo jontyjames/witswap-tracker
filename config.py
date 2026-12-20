@@ -17,13 +17,12 @@ FORECAST_HOURS = 72
 # ── The two buoys on the Port of Napier page ──
 # Labels are what the page shows. Fill in names/locations once we know which is which.
 BUOYS = {
-    'TAS00170': {'label': 'Buoy A', 'colour': '#4fd1c5'},
-    'TAS06922': {'label': 'Buoy B', 'colour': '#f6ad55'},
+    'TAS00170': {'label': 'Port buoy', 'colour': '#4fd1c5'},
 }
-# The spot calls use whichever buoy shows the longest-period swell in the last 90 min.
-# PRIMARY_BUOY only breaks ties and gets the "main" styling.
-# TODO: confirm with Jonty which buoy sits further out.
-PRIMARY_BUOY = os.environ.get('PRIMARY_BUOY', 'TAS06922')
+# The port feed currently reports one buoy (TAS00170; it also lists the same readings as
+# TAB00140, which the reader drops). If more buoys report, the spot calls use whichever
+# shows the longest-period swell; PRIMARY_BUOY only breaks ties and gets the "main" styling.
+PRIMARY_BUOY = os.environ.get('PRIMARY_BUOY', 'TAS00170')
 # Readings at or above this period count as swell (below it is wind chop).
 SWELL_MIN_PERIOD = 8.0
 
@@ -101,4 +100,5 @@ SPOTS = [
 NTFY_TOPIC = os.environ.get('NTFY_TOPIC', '').strip()
 NTFY_SERVER = os.environ.get('NTFY_SERVER', 'https://ntfy.sh').rstrip('/')
 ALERT_COOLDOWN_HOURS = 6     # don't re-alert the same spot within this
+FEED_ALERT_MINUTES = 60      # phone alert (and Uptime Robot "down") when no data for this long
 DIGEST_HOUR = 6              # morning "coming up today" message, local hour

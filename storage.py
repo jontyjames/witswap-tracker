@@ -70,13 +70,8 @@ class SupabaseStore:
     def save_station(self, row):
         self._post('station_readings', [row], 'observed_at')
 
-    def save_buoy(self, row):
-        self._post('buoy_readings', [row], 'buoy_id,observed_at')
-
-    def last_buoy(self, buoy_id):
-        rows = self._get('buoy_readings', {'buoy_id': f'eq.{buoy_id}',
-                                           'order': 'observed_at.desc', 'limit': 1})
-        return rows[0] if rows else None
+    def save_buoys(self, rows):
+        self._post('buoy_readings', rows, 'buoy_id,observed_at')
 
     def station_since(self, since):
         return self._get('station_readings', {'observed_at': f'gte.{_iso(since)}',
@@ -163,13 +158,9 @@ class SQLiteStore:
     def save_station(self, row):
         self._insert('station_readings', row)
 
-    def save_buoy(self, row):
-        self._insert('buoy_readings', row)
-
-    def last_buoy(self, buoy_id):
-        rows = self._select('select * from buoy_readings where buoy_id=? '
-                            'order by observed_at desc limit 1', (buoy_id,))
-        return rows[0] if rows else None
+    def save_buoys(self, rows):
+        for r in rows:
+            self._insert('buoy_readings', r)
 
     def station_since(self, since):
         return self._select('select * from station_readings where observed_at>=? '

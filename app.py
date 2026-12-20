@@ -3,6 +3,8 @@ import atexit
 import logging
 import math
 import os
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -15,7 +17,7 @@ import forecast
 import rules
 import scraper
 import tides
-from storage import make_store, BUOY_FIELDS
+from storage import make_store
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s',
                     datefmt='%Y-%m-%d %H:%M:%S')
@@ -26,7 +28,10 @@ NZ_TZ = ZoneInfo('Pacific/Auckland')
 store = make_store()
 
 status = {'last_success': None, 'last_attempt': None, 'consecutive_errors': 0,
-          'total_fetches': 0, 'total_errors': 0, 'last_forecast': None}
+          'total_fetches': 0, 'total_errors': 0, 'last_forecast': None,
+          'pid': os.getpid(), 'started': datetime.now(ZoneInfo('Pacific/Auckland')).isoformat()}
+poll_lock = threading.Lock()   # one poll at a time in this process
+last_kick = [float('-inf')]   # when a web request last checked for stale data
 forecast_cache = []          # rows with aware datetimes, refreshed hourly
 
 
@@ -103,32 +108,81 @@ def with_gaps(series, max_gap_minutes):
 # ── Jobs ─────────────────────────────────────────────────────────────────────
 
 def poll():
+    if not poll_lock.acquire(blocking=False):
+        return  # a poll is already running in this process
+    try:
+        _poll()
+    finally:
+        poll_lock.release()
+
+
+def _poll():
     status['last_attempt'] = now_nz().isoformat()
     status['total_fetches'] += 1
     try:
         data = scraper.fetch()
         if not data:
-            raise RuntimeError('no data from port page')
-        observed = iso_utc(data['observed_at'])
+            raise RuntimeError('no data from the port feed')
         fetched = iso_utc(now_nz())
-        store.save_station({'observed_at': observed, 'fetched_at': fetched, **data['station']})
-        for buoy_id, vals in data['buoys'].items():
-            last = store.last_buoy(buoy_id)
-            if last and all(last.get(f) == vals.get(f) for f in BUOY_FIELDS):
-                continue  # buoy hasn't reported anything new
-            store.save_buoy({'buoy_id': buoy_id, 'observed_at': observed,
-                             'fetched_at': fetched, **vals})
+        store.save_station({'observed_at': iso_utc(data['observed_at']), 'fetched_at': fetched,
+                            **data['station']})
+        # The feed lists all of today's buoy readings; saving them all fills any gaps.
+        store.save_buoys([{**b, 'observed_at': iso_utc(b['observed_at']), 'fetched_at': fetched}
+                          for b in data['buoys']])
         status['last_success'] = now_nz().isoformat()
         status['consecutive_errors'] = 0
     except Exception as e:
         status['consecutive_errors'] += 1
         status['total_errors'] += 1
         logger.warning('Poll failed: %s', e)
+    for job in (check_feed, check_alerts):
+        try:
+            job()
+        except Exception as e:
+            logger.warning('%s failed: %s', job.__name__, e)
+
+
+def check_feed():
+    """Phone alert when no new data has arrived for FEED_ALERT_MINUTES, and again when it's back."""
+    h = tracker_health()
+    down = h['age_minutes'] is None or h['age_minutes'] > config.FEED_ALERT_MINUTES
+    prev = store.get_spot_state('_feed')
+    was_down = bool(prev and prev['status'] == 'down')
+    daylight = config.DAYLIGHT[0] <= now_nz().hour < config.DAYLIGHT[1]
+    if down and not was_down and daylight:  # overnight outages are reported at first light
+        alerts.send('Surf tracker: no data', f"No readings from the port feed since "
+                    f"{hour_label(parse_ts(h['last_reading'])) if h['last_reading'] else 'over 3 hours ago'}. "
+                    f"Spot alerts are paused until it's back.", priority='default', tags='warning')
+        store.set_spot_state('_feed', 'down', iso_utc(now_nz()), iso_utc(now_nz()))
+    elif was_down and not down:
+        alerts.send('Surf tracker: data is back', 'Readings are coming in again.', tags='white_check_mark')
+        store.set_spot_state('_feed', 'ok', iso_utc(now_nz()), None)
+    elif not prev:
+        store.set_spot_state('_feed', 'ok', iso_utc(now_nz()), None)
+
+
+def catch_up():
+    poll()
+    if not forecast_cache or not status['last_forecast'] or \
+            now_nz() - datetime.fromisoformat(status['last_forecast']) > timedelta(hours=1):
+        refresh_forecast()
+
+
+@app.before_request
+def catch_up_if_stale():
+    """Safety net: if the saved data is stale (e.g. the background scheduler has stopped), any
+    web request, such as Uptime Robot's check on any URL, starts a catch-up poll in the
+    background. Checked at most once per poll interval, and never breaks the request."""
+    if time.monotonic() - last_kick[0] < config.POLL_MINUTES * 60 or poll_lock.locked():
         return
+    last_kick[0] = time.monotonic()
     try:
-        check_alerts()
+        age = tracker_health()['age_minutes']
+        if age is None or age > config.POLL_MINUTES * 2:
+            logger.info('Data is stale (%s min): starting a catch-up poll', age)
+            threading.Thread(target=catch_up, daemon=True).start()
     except Exception as e:
-        logger.warning('Alert check failed: %s', e)
+        logger.warning('Catch-up check failed: %s', e)
 
 
 def refresh_forecast():
@@ -205,8 +259,11 @@ def pick_swell(rows_by_buoy, fc_swell, t):
     if best:
         return best[1]
     if fc_swell:
-        chop_dirs = sorted({rules.compass(rows[-1].get('wave_direction')) for rows in rows_by_buoy.values()})
-        return {'kind': 'forecast', 'buoy_id': None, **fc_swell, 'buoy_direction_text': '/'.join(chop_dirs)}
+        fresh = [rows[-1] for rows in rows_by_buoy.values()
+                 if parse_ts(rows[-1]['observed_at']) >= t - timedelta(hours=3)]
+        chop_dirs = sorted({rules.compass(r.get('wave_direction')) for r in fresh})
+        return {'kind': 'forecast', 'buoy_id': None, **fc_swell, 'buoys_fresh': bool(fresh),
+                'buoy_direction_text': '/'.join(chop_dirs)}
     return None
 
 
@@ -215,10 +272,12 @@ def describe_swell(sw):
         return None
     if sw['kind'] == 'forecast':
         chop = f" ({sw['buoy_direction_text']})" if sw.get('buoy_direction_text') else ''
+        why = (f"The buoy is reading wind chop{chop}, not swell." if sw.get('buoys_fresh', True)
+               else "No recent buoy reading.")
         if not sw['period']:
-            return f"No swell from the NE to S window in the forecast. The buoys are reading wind chop{chop}."
+            return f"No swell from the NE to S window in the forecast. {why}"
         return (f"Forecast swell: {_fmt(sw['height'], 'm', 1)}, {_fmt(sw['period'], 's', 0)} "
-                f"from {rules.compass(sw['direction'])}. The buoys are reading wind chop{chop}, not swell.")
+                f"from {rules.compass(sw['direction'])}. {why}")
     label = config.BUOYS.get(sw['buoy_id'], {'label': sw['buoy_id']})['label']
     if sw['kind'] == 'chop-skewed':
         return (f"{label} period {_fmt(sw['period'], 's', 1)}, with height and direction from the "
@@ -330,16 +389,17 @@ def dashboard():
     t = now_nz()
     live = live_conditions()
     buoys = {}
-    for bid, meta in config.BUOYS.items():
+    # Show the buoys reporting now; if none are, show the main one as "no reading".
+    for bid in (list(live['buoys']) or [config.PRIMARY_BUOY]):
         r = live['buoys'].get(bid)
+        meta = config.BUOYS.get(bid, {'label': 'Buoy', 'colour': '#90cdf4'})
         buoys[bid] = {**meta, 'id': bid, 'primary': bid == config.PRIMARY_BUOY,
                       'latest': r and {**r, 'compass': rules.compass(r.get('wave_direction')),
                                        'swell': is_swell_reading(r)}}
     st = live['station']
     return jsonify({
         'now': t.isoformat(),
-        'station': st and {**st, 'clarke_compass': rules.compass(st.get('clarke_direction')),
-                           'spur_compass': rules.compass(st.get('spur_direction'))},
+        'station': st and {**st, 'clarke_compass': rules.compass(st.get('clarke_direction'))},
         'buoys': buoys,
         'tide': tides.state_at(t),
         'tide_events': tides.events_between(t - timedelta(hours=1), t + timedelta(hours=26)),
@@ -365,9 +425,8 @@ def history():
     station = store.station_since(since)
     for r in station:
         r['_t'] = parse_ts(r['observed_at'])
-    wind = rolling(station, 20, ['clarke_speed', 'spur_speed', 'tide_height',
-                                 'clarke_gust', 'spur_gust'],
-                   dir_fields=['clarke_direction', 'spur_direction'])
+    wind = rolling(station, 20, ['clarke_speed', 'tide_height', 'clarke_gust'],
+                   dir_fields=['clarke_direction'])
 
     buoy_series = {}
     for r in store.buoys_since(since):
@@ -405,19 +464,35 @@ def history():
 
 
 def tracker_health():
-    """Health from the saved data, not this process's counters: on Render the polling can run
-    in a different process from the one answering web requests."""
+    """Health from the saved data (how old the newest port reading is), not this process's
+    counters: on Render the polling can run in a different process from the web requests."""
     rows = store.station_since(now_nz() - timedelta(hours=3))
-    last = rows[-1]['fetched_at'] if rows else None
-    age = (now_nz() - parse_ts(last)).total_seconds() / 60 if last else None
+    last = rows[-1]['observed_at'] if rows else None
+    age = round((now_nz() - parse_ts(last)).total_seconds() / 60, 1) if last else None
     health = ('healthy' if age is not None and age <= config.POLL_MINUTES * 3
-              else 'degraded' if age is not None and age <= 60 else 'unhealthy')
-    return {'health': health, 'last_reading': last, 'storage': store.name}
+              else 'degraded' if age is not None and age <= config.FEED_ALERT_MINUTES else 'unhealthy')
+    return {'health': health, 'last_reading': last, 'age_minutes': age, 'storage': store.name}
+
+
+def status_body():
+    health = tracker_health()
+    sched = globals().get('scheduler')
+    job = sched.get_job('poll') if sched and sched.running else None
+    return {**status, **health, 'scheduler': bool(sched and sched.running),
+            'next_poll': job.next_run_time.isoformat() if job and job.next_run_time else None}
 
 
 @app.route('/api/status')
 def api_status():
-    return jsonify({**status, **tracker_health()})
+    """Always 200 while the app is up (safe for Render's own health check)."""
+    return jsonify(status_body())
+
+
+@app.route('/api/health')
+def api_health():
+    """For Uptime Robot: 503 when no port data has arrived for an hour, so it emails you."""
+    body = status_body()
+    return jsonify(body), (503 if body['health'] == 'unhealthy' else 200)
 
 
 # ── Start ────────────────────────────────────────────────────────────────────

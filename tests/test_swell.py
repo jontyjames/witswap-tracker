@@ -66,6 +66,13 @@ def test_todays_nw_chop_is_not_swell():
     assert 'wind chop' in app.describe_swell(sw)
 
 
+def test_silent_buoy_is_not_called_chop():
+    rows = buoy_rows(('TAS00170', 0.5, 3, 320))
+    rows['TAS00170'][0]['observed_at'] = (T - timedelta(hours=5)).isoformat()
+    sw = app.pick_swell(rows, rules.forecast_swell(forecast_row((0.3, 5, 90))), T)
+    assert 'No recent buoy reading' in app.describe_swell(sw)
+
+
 def test_forecast_ignores_swell_from_outside_the_window():
     sw = rules.forecast_swell(forecast_row((1.5, 10, 300), (0.5, 9, 100)))
     assert sw['height'] == 0.5 and sw['direction'] == 100
@@ -75,6 +82,21 @@ def test_no_swell_anywhere():
     sw = app.pick_swell(buoy_rows(('TAS06922', 0.5, 3, 320)), rules.forecast_swell(forecast_row((None, None, None))), T)
     assert sw['kind'] == 'forecast' and sw['period'] is None
     assert app.describe_swell(sw).startswith('No swell')
+
+
+def test_feed_mirrored_buoy_ids_are_kept_once():
+    import scraper
+    rows = [{'DateReading': '2026-12-20T16:40:00', 'CurrentBuoy': 'TAS00170', 'SignificantWaveHeight': 0.32,
+             'PeakEnergyPeriod': 11.1, 'MeanTrueDirection': 184},
+            {'DateReading': '2026-12-20T16:40:00', 'CurrentBuoy': 'TAB00140', 'SignificantWaveHeight': 0.32,
+             'PeakEnergyPeriod': 11.1, 'MeanTrueDirection': 184},
+            {'DateReading': '2026-12-20T16:10:00', 'CurrentBuoy': 'TAS00170', 'SignificantWaveHeight': 0.42,
+             'PeakEnergyPeriod': 11.1, 'MeanTrueDirection': 222}]
+    out = scraper.parse_waves(rows)
+    assert out == scraper.parse_waves([rows[1], rows[0], rows[2]])  # same result whichever ID comes first
+    assert [(b['buoy_id'], b['observed_at'].hour, b['observed_at'].minute) for b in out] == \
+        [('TAS00170', 16, 10), ('TAS00170', 16, 40)]
+    assert out[0]['observed_at'].utcoffset().total_seconds() == 13 * 3600  # NZDT
 
 
 if __name__ == '__main__':

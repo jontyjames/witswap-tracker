@@ -2,8 +2,9 @@
 
 Live: https://marinebuoytracker.onrender.com/ (Render, kept awake by Uptime Robot)
 
-Reads the Port of Napier WITS page every 5 minutes: both wave buoys (TAS00170, TAS06922),
-wind at the Spur and Clarke's Corner, and the tide gauge. Shows 48 h of history with a
+Reads the Port of Napier weather feed (`https://weatherapi.napierport.co.nz`, the JSON behind
+the port's weather-and-tide page) every 5 minutes: the wave buoy, the port wind station and
+the tide gauge. Shows 48 h of history with a
 forecast overlay, calls three spots (Awatoto, Waimārama / Ocean Beach, Stingray Bay),
 and sends phone alerts through ntfy when a spot switches on.
 
@@ -45,8 +46,9 @@ Add next year's LINZ tide table to `data/`:
 
 ## Data notes
 
-- The buoys' wave numbers change about every 30 minutes, even though the page's clock ticks every minute. A wave reading is only stored when it changes.
+- The old WITS page (`ponlapp.napierport.co.nz`) went offline on 11 Dec 2026; the tracker now reads the JSON feed.
+- The buoy reports every 30 minutes. Each poll saves all of today's buoy readings, so short outages leave no gaps. The feed lists the same reading under two IDs (TAS00170 and TAB00140); the reader keeps one.
+- **Watchdog:** `/api/health` answers 503 when no reading has arrived for an hour (point Uptime Robot at it; `/api/status` always answers 200), and ntfy sends "no data" / "data is back" alerts (daylight only). If the background scheduler ever stops, any request to `/api/status` or the page starts a catch-up poll.
 - The peak period flips between ground swell (e.g. 14 s) and the wind chop on top of it (3 s). Charts show these as dots, with chop faded. Spot calls use the latest long-period reading from the last 90 minutes.
 - "Mean Direct" is the average direction across all the waves, so wind chop pulls it away from the swell direction.
-- Around midnight the port page shows the new date with the old time. `scraper.fix_date` corrects that.
 - The forecast gives mean period, and the buoy gives peak period. `FORECAST_PERIOD_FACTOR` (1.3) converts between them. Check it against the stored data after a few weeks.

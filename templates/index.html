@@ -112,15 +112,15 @@
     <div class="chart"><h3>Wave height <span>metres · buoys measure swell + wind chop together</span></h3><div class="box"><canvas id="cHeight"></canvas></div><div class="legend" id="lgHeight"></div></div>
     <div class="chart"><h3>Peak period <span>seconds · each dot a buoy reading · faded = wind chop</span></h3><div class="box"><canvas id="cPeriod"></canvas></div><div class="legend" id="lgPeriod"></div></div>
     <div class="chart"><h3>Swell direction <span>coming from · shaded = Hawke's Bay swell window (NE–S), brighter = Awatoto 70–110° · faded = wind chop</span></h3><div class="box"><canvas id="cSwellDir"></canvas></div><div class="legend" id="lgSwellDir"></div></div>
-    <div class="chart"><h3>Wind speed <span>knots · Clarke's Corner · green = offshore</span></h3><div class="box"><canvas id="cWind"></canvas></div><div class="legend" id="lgWind"></div></div>
+    <div class="chart"><h3>Wind speed <span>knots · port wind station · green = offshore</span></h3><div class="box"><canvas id="cWind"></canvas></div><div class="legend" id="lgWind"></div></div>
     <div class="chart"><h3>Wind direction <span>coming from · hourly average · green band = SW to NW offshore</span></h3><div class="box"><canvas id="cWindDir"></canvas></div><div class="legend" id="lgWindDir"></div></div>
     <div class="chart"><h3>Tide <span>metres · LINZ prediction + port gauge</span></h3><div class="box"><canvas id="cTide"></canvas></div><div class="legend" id="lgTide"></div></div>
   </div>
 
   <footer>
-    Data: Port of Napier WITS (buoys, wind, tide gauge), checked every <span id="pollMin">5</span> min ·
+    Data: Napier Port weather feed (wave buoy, wind, tide gauge), checked every <span id="pollMin">5</span> min ·
     Tide predictions: LINZ · Forecast: Open-Meteo (dashed lines: swell only, from the NE–S window; period converted to an estimated peak).<br>
-    Spot calls use the buoys when they read real swell, and the forecast swell when the buoys are reading wind chop. Wind from Clarke's Corner. Rules live in <code>config.py</code>.
+    Spot calls use the buoys when they read real swell, and the forecast swell when the buoys are reading wind chop. Wind from the port's wind station. Rules live in <code>config.py</code>.
   </footer>
 </div>
 
@@ -194,9 +194,9 @@ function renderNow() {
     const off = inRange(st.clarke_direction, ...D.config.offshore_wind);
     const light = st.clarke_speed <= D.config.light_wind;
     cards.push(`<div class="card">
-      <div class="label">Wind · Clarke's Corner <span class="tag" style="color:${off ? css('--good') : light ? css('--maybe') : css('--bad')}">${off ? 'offshore' : light ? 'light' : 'onshore'}</span><span class="age">${ago(st.observed_at)}</span></div>
+      <div class="label">Wind · Napier Port <span class="tag" style="color:${off ? css('--good') : light ? css('--maybe') : css('--bad')}">${off ? 'offshore' : light ? 'light' : 'onshore'}</span><span class="age">${ago(st.observed_at)}</span></div>
       <div class="big">${fmt(st.clarke_speed, 0)}<small>kn</small> <small>gust ${fmt(st.clarke_gust, 0)}</small></div>
-      <div class="sub">${arrow(st.clarke_direction, css('--wind'))} from ${st.clarke_compass} ${fmt(st.clarke_direction, 0)}° · Spur ${fmt(st.spur_speed, 0)} kn ${st.spur_compass}</div>
+      <div class="sub">${arrow(st.clarke_direction, css('--wind'))} from ${st.clarke_compass} ${fmt(st.clarke_direction, 0)}°</div>
     </div>`);
   }
   const t = D.tide;
