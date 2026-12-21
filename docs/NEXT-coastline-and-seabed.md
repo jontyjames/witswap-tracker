@@ -38,3 +38,13 @@ Possible outputs:
 - A simple table: swell direction + period → which spots light up, to feed into the alert rules
 
 Still open from before: Stingray Bay, high or low tide?
+
+## Live wind map idea (added 22 Dec 2026)
+
+Wind sources found:
+- Port of Napier wind station: already in the tracker.
+- HAWQi buoy off Tangoio (HBRC HydroTel, site 2782): live wind average, direction and gust about every 10 min, plus buoy roll and pitch. No wave height. Page: `https://data.hbrc.govt.nz/hydrotel/cgi-bin/hydwebserver.cgi/sites/details?site=2782` (wind speed point 3290). The Hilltop Telemetry copy stalled on 15 Dec; HydroTel is current.
+- Te Mata Ridge (Holfuy 151, about 414 m up): the API needs the station owner's password ("no_access"). Ask the local hang-gliding/paragliding club, or use Holfuy's embeddable widget. Ridge-top wind is the flow aloft, not beach wind.
+- Eastland Port breakwater and Poverty Bay winds: image only.
+
+Plan: a map with an arrow per station, Open-Meteo model wind as faint background arrows, and each spot coloured offshore, cross or onshore from its beach-facing angle.
