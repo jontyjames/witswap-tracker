@@ -289,7 +289,7 @@ function renderCharts() {
   hSets.push(fcLine(pts(fc, 'wave_height', 'valid_time'), { borderColor: 'rgba(203,213,224,.35)', borderDash: [1, 3] }));
   hSets.push(fcLine(pts(fc, 'fc_swell_height', 'valid_time')));
   draw('cHeight', hSets, { beginAtZero: true, suggestedMax: 1.5, title: { display: false } },
-    { a: hline(1.0, 'rgba(72,187,120,.7)', '1 m Awatoto'), b: hline(0.65, 'rgba(236,201,75,.6)', '0.65 m Waimārama') },
+    { a: hline(0.8, 'rgba(72,187,120,.7)', '0.8 m Awatoto'), b: hline(0.65, 'rgba(236,201,75,.6)', '0.65 m Waimārama') },
     [...buoyIds.map(id => [D.buoys[id].colour, `${D.buoys[id].label} ${id}`]), ['#cbd5e0', 'Forecast swell', true], ['rgba(203,213,224,.35)', 'Forecast incl. wind chop', true]]);
 
   // Period
