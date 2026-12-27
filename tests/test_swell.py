@@ -197,14 +197,15 @@ def test_first_look_after_a_quiet_night_waits_for_the_new_forecast():
     def slow():
         time.sleep(0.3)
         return {'bay': [new], 'coast': [new]}
-    app.forecast.fetch = slow
-    assert app.current_forecast('coast')[0]['swell_height'] == 1.7
 
     def down():
         raise OSError('forecast site is down')
-    app.forecasts['tried'] = time.monotonic() - 6 * 3600
-    app.forecast.fetch = down
-    assert app.current_forecast('coast')[0]['swell_height'] == 1.7   # keeps the last one it had
+    app.forecast.fetch = slow
+    with mock.patch.object(app, 'store', storage.SQLiteStore(os.path.join(tempfile.mkdtemp(), 't.db'))):
+        assert app.current_forecast('coast')[0]['swell_height'] == 1.7
+        app.forecasts['tried'] = time.monotonic() - 6 * 3600
+        app.forecast.fetch = down
+        assert app.current_forecast('coast')[0]['swell_height'] == 1.7   # keeps the last one it had
 
 
 def test_a_failed_forecast_never_passes_bay_swell_off_as_ocean_beach():
@@ -226,6 +227,14 @@ def test_a_failed_forecast_never_passes_bay_swell_off_as_ocean_beach():
     assert page['forecast_ok'] is False and page['later'] == []
     assert app.status['forecast_error'] == 'OSError'
 
+    # once Ocean Beach's own forecast has been saved, a restart with the site down uses that
+    store.save_forecast([{'valid_time': app.iso_utc(now + timedelta(hours=n)), 'issued_on': now.date().isoformat(),
+                          **forecast_row((1.4, 10, 95), wind=(5, 280))} for n in range(-3, 60)], 'coast')
+    app.forecasts.update(rows={}, tried=float('-inf'))
+    with mock.patch.object(app, 'store', store):
+        page = app.app.test_client().get('/api/page').get_json()
+    assert page['forecast_ok'] and 'Ocean Beach' in page['next'] and "Can't" not in page['next'], page['next']
+
 
 def test_two_people_opening_the_page_share_one_forecast_fetch():
     row, fetches = {'valid_time': app.now_nz(), **forecast_row((1.0, 9, 95), wind=(5, 280))}, []
@@ -240,6 +249,7 @@ def test_two_people_opening_the_page_share_one_forecast_fetch():
         got = list(pool.map(app.current_forecast, ['coast'] * 3))
     assert [len(rows) for rows in got] == [1, 1, 1] and len(fetches) == 1
     assert app.status['forecast_error'] is None
+    assert app.store.forecast_between(row['valid_time'] - timedelta(hours=1), row['valid_time'] + timedelta(hours=1), 'coast')
 
 
 def test_wind_station_pages_are_read():

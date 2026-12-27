@@ -171,26 +171,43 @@ def catch_up_if_stale():
 
 
 def refresh_forecast(wait=False):
-    """Fetch the forecast. If another request is already doing that, leave it to it, or wait for it."""
+    """Fetch the forecast. If another request is already doing that, leave it to it, or wait for it.
+    When the forecast site can't be reached, use the newest saved one."""
     asked = time.monotonic()
     if not forecast_lock.acquire(timeout=45 if wait else 0):
         return
     try:
         if forecasts['tried'] > asked:
             return  # the one we waited for has just done it
-        rows = forecast.fetch()
-        forecasts['rows'] = rows
-        status.update(last_forecast=now_nz().isoformat(), forecast_error=None)
-        issued = now_nz().date().isoformat()
-        store.save_forecast([{**r, 'valid_time': iso_utc(r['valid_time']), 'issued_on': issued}
-                             for r in rows['bay']])
+        try:
+            forecasts['rows'] = forecast.fetch()
+            status.update(last_forecast=now_nz().isoformat(), forecast_error=None)
+        except Exception as e:
+            logger.warning('Forecast refresh failed: %s', e)
+            code = getattr(getattr(e, 'response', None), 'status_code', None)
+            status['forecast_error'] = f'{type(e).__name__} {code or ""}'.strip()
+            forecasts['rows'] = saved_forecast()
+        else:
+            issued = now_nz().date().isoformat()
+            for point, rows in forecasts['rows'].items():
+                store.save_forecast([{**r, 'valid_time': iso_utc(r['valid_time']), 'issued_on': issued}
+                                     for r in rows], point)
     except Exception as e:
-        logger.warning('Forecast refresh failed: %s', e)
-        code = getattr(getattr(e, 'response', None), 'status_code', None)
-        status['forecast_error'] = f'{type(e).__name__} {code or ""}'.strip()
+        logger.warning('Saved forecast unavailable: %s', e)
     finally:
         forecasts['tried'] = time.monotonic()
         forecast_lock.release()
+
+
+def saved_forecast():
+    """The newest saved forecast for each point. It can be newer than this process's own copy, because
+    the background jobs may have reached the forecast site when the page couldn't."""
+    t, out = now_nz(), {}
+    for point in config.FORECAST_POINTS:
+        rows = store.forecast_between(t - timedelta(hours=48), t + timedelta(hours=config.FORECAST_HOURS), point)
+        out[point] = ([{**r, 'valid_time': parse_ts(r['valid_time'])} for r in rows]
+                      or forecasts['rows'].get(point, []))
+    return out if any(out.values()) else {}
 
 
 # ── Live conditions + spots ──────────────────────────────────────────────────
@@ -306,23 +323,15 @@ def spot_swell(spot, live):
 
 
 def current_forecast(point='bay'):
-    """Hourly forecast rows for a point. Refreshes itself when over an hour old: in the
-    background if it's only just old, but the page waits for the first one of the day rather
-    than showing last night's. If it can't be reached, the bay falls back to the saved forecast. Only
-    the bay is saved, so the open coast gets nothing rather than the bay's much smaller swell."""
+    """Hourly forecast rows for a point. Refreshes itself when over an hour old, or 5 minutes after a
+    failed try: in the background if it's only just old, but the page waits for the first one of the
+    day rather than showing last night's. Empty if there has never been one for this point."""
     age = time.monotonic() - forecasts['tried']
     if forecasts['rows'] and age < 7200:
-        if age > 3900:
+        if age > (300 if status['forecast_error'] else 3900):
             threading.Thread(target=refresh_forecast, daemon=True).start()
     elif age > 60:
         refresh_forecast(wait=True)
-    if not forecasts['rows'] and point == 'bay':
-        t = now_nz()
-        try:
-            rows = store.forecast_between(t - timedelta(hours=2), t + timedelta(hours=config.FORECAST_HOURS))
-            return [{**r, 'valid_time': parse_ts(r['valid_time'])} for r in rows]
-        except Exception as e:
-            logger.warning('Stored forecast unavailable: %s', e)
     return forecasts['rows'].get(point, [])
 
 
@@ -544,6 +553,8 @@ def later_days(calls, today):
     out = []
     for n in (2, 3):
         date = today + timedelta(days=n)
+        if any(call is None for _, days in calls for d, call in days if d == date):
+            continue   # the forecast in hand doesn't reach that far for every beach
         good = [f"{call['label'].lower()} at {spot['name']} {call['when']}" for spot, days in calls
                 for d, call in days if d == date and call and call['status'] != 'no']
         out.append({'day': words.day(date, today), 'text': ', '.join(good) or 'nothing lining up'})

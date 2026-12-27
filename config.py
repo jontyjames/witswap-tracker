@@ -33,7 +33,7 @@ REAL_SWELL_MIN_PERIOD = 8.0  # seconds (estimated peak)
 # ── Forecast points (Open-Meteo, free, no key) ──
 # 'sea' is where swell is read, 'wind' where wind is read. Cape Kidnappers shelters the bay
 # from the south, so the open coast needs its own point: a south swell can be three times
-# bigger off Ocean Beach than off Awatoto. Only the 'bay' point is saved to the database.
+# bigger off Ocean Beach than off Awatoto.
 FORECAST_POINTS = {
     'bay': {'sea': (-39.55, 177.00), 'wind': (-39.55, 177.00), 'label': 'Awatoto'},
     'coast': {'sea': (-39.79, 177.12), 'wind': (-39.75, 177.02), 'label': 'Ocean Beach'},

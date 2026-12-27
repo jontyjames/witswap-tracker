@@ -28,6 +28,9 @@ FORECAST_FIELDS = ['swell_height', 'swell_period', 'swell_direction',
                    'wave_height', 'wave_period', 'wave_direction',
                    'wind_speed', 'wind_direction', 'wind_gust']
 
+# The bay came first, hence its plain name. Both tables have the same columns.
+FORECAST_TABLES = {'bay': 'forecast_hourly', 'coast': 'forecast_coast'}
+
 
 def _iso(dt):
     return dt.astimezone(timezone.utc).isoformat()
@@ -36,9 +39,9 @@ def _iso(dt):
 class ForecastReads:
     """Which saved forecast to read. Each hour is saved once per day it was forecast on."""
 
-    def forecast_between(self, start, end):
+    def forecast_between(self, start, end, point='bay'):
         """The newest forecast for each hour."""
-        return _latest_issue(self._forecast_rows(start, end))
+        return _latest_issue(self._forecast_rows(start, end, point))
 
     def forecast_day_ahead(self, start, end):
         """What was forecast for each hour the day before it happened. Newer rows are no good for
@@ -98,11 +101,11 @@ class SupabaseStore(ForecastReads):
         return self._get('buoy_readings', {'observed_at': f'gte.{_iso(since)}',
                                            'order': 'observed_at.asc'})
 
-    def save_forecast(self, rows):
-        self._post('forecast_hourly', rows, 'valid_time,issued_on', merge=True)
+    def save_forecast(self, rows, point='bay'):
+        self._post(FORECAST_TABLES[point], rows, 'valid_time,issued_on', merge=True)
 
-    def _forecast_rows(self, start, end):
-        return self._get('forecast_hourly', {
+    def _forecast_rows(self, start, end, point='bay'):
+        return self._get(FORECAST_TABLES[point], {
             'and': f'(valid_time.gte.{_iso(start)},valid_time.lte.{_iso(end)})',
             'order': 'valid_time.asc,issued_on.desc'})
 
@@ -135,17 +138,13 @@ class SQLiteStore(ForecastReads):
               buoy_id text, observed_at text, fetched_at text,
               wave_height real, wave_direction real, peak_period real,
               primary key (buoy_id, observed_at));
-            create table if not exists forecast_hourly (
-              valid_time text, issued_on text,
-              swell_height real, swell_period real, swell_direction real,
-              secondary_swell_height real, secondary_swell_period real,
-              secondary_swell_direction real, wind_wave_height real,
-              wave_height real, wave_period real, wave_direction real,
-              wind_speed real, wind_direction real, wind_gust real,
-              primary key (valid_time, issued_on));
             create table if not exists spot_state (
               spot text primary key, status text, since text, last_alert_at text);
             ''')
+            fields = ', '.join(f'{f} real' for f in FORECAST_FIELDS)
+            for name in FORECAST_TABLES.values():
+                c.execute(f'create table if not exists {name} (valid_time text, issued_on text, {fields}, '
+                          'primary key (valid_time, issued_on))')
             # Columns added after the first release: add them to older local files.
             have = {r['name'] for r in c.execute('pragma table_info(forecast_hourly)')}
             for col in FORECAST_FIELDS:
@@ -186,12 +185,12 @@ class SQLiteStore(ForecastReads):
         return self._select('select * from buoy_readings where observed_at>=? '
                             'order by observed_at', (_iso(since),))
 
-    def save_forecast(self, rows):
+    def save_forecast(self, rows, point='bay'):
         for r in rows:
-            self._insert('forecast_hourly', r, replace=True)
+            self._insert(FORECAST_TABLES[point], r, replace=True)
 
-    def _forecast_rows(self, start, end):
-        return self._select('select * from forecast_hourly where valid_time>=? and valid_time<=? '
+    def _forecast_rows(self, start, end, point='bay'):
+        return self._select(f'select * from {FORECAST_TABLES[point]} where valid_time>=? and valid_time<=? '
                             'order by valid_time, issued_on desc', (_iso(start), _iso(end)))
 
     def get_spot_state(self, spot):
@@ -207,7 +206,8 @@ class SQLiteStore(ForecastReads):
         with self._conn() as c:
             c.execute('delete from station_readings where observed_at<?', (cutoff,))
             c.execute('delete from buoy_readings where observed_at<?', (cutoff,))
-            c.execute('delete from forecast_hourly where valid_time<?', (cutoff,))
+            for name in FORECAST_TABLES.values():
+                c.execute(f'delete from {name} where valid_time<?', (cutoff,))
 
 
 def _latest_issue(rows):
