@@ -181,7 +181,7 @@ function drawTop() {
   const w = D.waves, v = D.wind, t = D.tide;
   const fact = (k, value, unit, extra, d) => `<div class="fact"><div class="k">${k}</div><div class="v">${value}<small>${unit}</small>${extra}</div><div class="d">${d}</div></div>`;
   $('facts').innerHTML =
-    (w ? fact('Swell', n(w.height, 1), 'm', '', `${n(w.period)} seconds, ${w.from}`) : fact('Swell', '–', '', '', 'Buoy is quiet'))
+    (w ? fact('Swell', n(w.height, 1), 'm', '', w.real ? `${n(w.period)} seconds, ${w.from}` : 'Just chop') : fact('Swell', '–', '', '', 'Buoy is quiet'))
     + (v && v.speed != null ? fact('Wind', n(v.speed), 'knots', arrow(v.direction, 24), `${cap(v.from)}, ${LEVEL[v.level]}`) : fact('Wind', '–', '', '', 'No reading'))
     + (t ? fact('Tide', n(t.height, 1), 'm', '', `${cap(t.next.type)} at ${clock(t.next.time)}`) : '');
   for (const k of ['yesterday', 'today', 'tomorrow']) $(k).textContent = D.days[k] || 'No readings.';
@@ -268,7 +268,8 @@ function drawPlot() {
   if (D.tide_curve.length) {
     const c = D.tide_curve.map((p, i) => `${(i * step / 2).toFixed(1)} ${ty(p.h).toFixed(1)}`).join('L');
     g += `<text class="t" x="0" y="${y + 14}">Tide</text><path d="M0 ${tb}L${c}L${W} ${tb}Z" fill="var(--wave)" opacity=".14"/><path d="M${c}" fill="none" stroke="var(--wave)" stroke-width="2"/>`;
-    D.tide_events.forEach(e => { const ex = x(at(e.time) ?? -9); if (ex >= 0 && e.type === 'high') g += `<text x="${Math.min(Math.max(ex, small ? 51 : 60), W - 24)}" y="${ty(e.height) - 6}" text-anchor="middle">${clock(e.time)}</text>`; });
+    let lastX = -99;
+    D.tide_events.forEach(e => { const ex = x(at(e.time) ?? -9), lx = Math.min(Math.max(ex, small ? 51 : 60), W - 24); if (ex >= 0 && e.type === 'high' && lx - lastX > 44) g += `<text x="${lastX = lx}" y="${ty(e.height) - 6}" text-anchor="middle">${clock(e.time)}</text>`; });
   }
 
   // Beaches

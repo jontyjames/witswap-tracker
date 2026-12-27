@@ -16,14 +16,6 @@ def size(h):
             else 'Solid' if h < 2 else 'Big')
 
 
-def push(p):
-    """What the seconds between waves mean."""
-    if p is None:
-        return 'choppy, no real swell'
-    return ('weak and choppy' if p < 7 else 'soft, not much push' if p < 9.5
-            else 'some push' if p < 12 else 'strong push')
-
-
 def wind(speed, deg):
     """{'level': 'clean', 'soso' or 'messy', 'text'}. Clean uses the same limits as the spot rules."""
     if speed is None:

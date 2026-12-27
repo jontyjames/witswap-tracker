@@ -475,16 +475,18 @@ def next_look(calls, today):
 
 
 def if_wind_holds(graded, live):
-    """Beaches the forecast wind rules out over the next few hours, but the real wind wouldn't.
-    This is how a sea breeze that never arrives, or dies early, shows up."""
+    """Beaches that get longer, or come on at all, if the real wind lasts instead of the forecast wind
+    arriving. This is how a sea breeze that never comes, or dies early, shows up."""
     if words.wind(live['wind']['wind_speed'], live['wind']['wind_direction'])['level'] != 'clean':
         return ''
     out = []
     for spot in config.SPOTS:
         soon = [h for h in graded[spot['id']] if h['t'] <= live['time'] + timedelta(hours=4)]
-        w = rules.best_window([{**h, **rules.evaluate(spot, {**h['cond'], **live['wind']}, h['t'])} for h in soon])
-        if w and w['status'] == 'cooking' and all(h['status'] != 'cooking' for h in soon):
-            out.append(f"{spot['name']} {words.hours(w['start'], w['end'])}")
+        holds = rules.best_window([{**h, **rules.evaluate(spot, {**h['cond'], **live['wind']}, h['t'])} for h in soon])
+        planned = rules.best_window(soon)
+        if (holds and holds['status'] == 'cooking'
+                and (planned['status'] != 'cooking' or planned['end'] < holds['end'] if planned else True)):
+            out.append(f"{spot['name']} {words.hours(holds['start'], holds['end'])}")
     return f"Worth a look if the wind stays like this: {', '.join(out)}." if out else ''
 
 
@@ -535,29 +537,30 @@ def page_data():
 
     st = live['station'] or {}
     buoy = (live['buoys'].get(config.PRIMARY_BUOY) or [None])[-1]
-    real_swell = buoy and any(is_swell_reading(r) for r in live['buoys'][config.PRIMARY_BUOY]
-                              if parse_ts(r['observed_at']) >= now - timedelta(minutes=90))
+    # The buoy flips between the swell and the chop on top of it, so describe the swell while it's there.
+    swell_rows = [r for r in live['buoys'].get(config.PRIMARY_BUOY, []) if is_swell_reading(r)
+                  and parse_ts(r['observed_at']) >= now - timedelta(minutes=90)]
+    sea = swell_rows[-1] if swell_rows else buoy
     shift = story.change({t: r for t, r in measured.items() if t <= now}, expected, now, live['wind'])
     on_now = [s['name'] for s in spots if s['now']['status'] == 'cooking'] if rules.is_daylight(now) else []
-    title = shift['title'] if shift else story.now_title(live['wind'], buoy and buoy['wave_height'], real_swell)
+    title = shift['title'] if shift else story.now_title(live['wind'], buoy and buoy['wave_height'], swell_rows)
     detail = shift['detail'] if shift else ''
+    holds, coming = if_wind_holds(graded, live), next_look(calls, today)
     if on_now:   # nothing matters more than a beach that's on right now
         title, detail = f"Potential now at {' and '.join(on_now)}", f'{title}. {detail}'.strip()
-        ahead_line = ''
-    else:
-        ahead_line = ' '.join(x for x in (if_wind_holds(graded, live), next_look(calls, today)) if x)
+        if all(name in holds for name in on_now):   # the longer hours, not the same beach twice
+            coming = ''
     start = day_start(today - timedelta(days=1))
     return jsonify({
         'now': now.isoformat(),
-        'title': title, 'detail': detail, 'next': ahead_line,
+        'title': title, 'detail': detail, 'next': f'{holds} {coming}'.strip(),
         'days': story.days(measured, ahead, now), 'later': later_days(calls, today),
         'hours': timeline, 'spots': spots,
         'wind': st and {'speed': st['clarke_speed'], 'direction': st['clarke_direction'],
                         'from': rules.direction_word(st['clarke_direction']), 'observed_at': st['observed_at'],
                         **words.wind(st['clarke_speed'], st['clarke_direction'])},
-        'waves': buoy and {'height': buoy['wave_height'], 'period': buoy['peak_period'],
-                           'from': rules.direction_word(buoy['wave_direction']), 'observed_at': buoy['observed_at'],
-                           'push': words.push(buoy['peak_period'])},
+        'waves': buoy and {'height': buoy['wave_height'], 'real': bool(swell_rows), 'period': sea['peak_period'],
+                           'from': rules.direction_word(sea['wave_direction']), 'observed_at': buoy['observed_at']},
         'tide': tides.state_at(now),
         'tide_events': tides.events_between(start, start + timedelta(days=3)),
         'tide_curve': tides.curve(start, start + timedelta(days=3), 30),

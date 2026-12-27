@@ -5,6 +5,7 @@ real-swell seconds apart (blank when it was only chop)."""
 import os
 import sys
 import tempfile
+import time
 from datetime import date, datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -136,12 +137,64 @@ def test_the_next_day_with_potential_and_any_maybe_today():
 
 
 def test_a_sea_breeze_that_never_came_is_worth_a_look():
-    graded, live = wind_holds((4, 90), (15, 90))
-    for hours in graded.values():                 # say the tide or swell ruled out this very hour
-        hours[0]['status'] = 'maybe'
-    assert 'Ocean Beach and Waimārama' in app.if_wind_holds(graded, live)
-    assert app.if_wind_holds(*wind_holds((15, 90), (15, 90))) == ''            # still windy
+    """5pm, glassed off with good swell, forecast says the wind comes straight back at 6."""
+    assert 'Ocean Beach and Waimārama 5–9pm' in app.if_wind_holds(*wind_holds((4, 90), (15, 90)))
+    assert app.if_wind_holds(*wind_holds((4, 90), (4, 90))) == ''               # already in the forecast
+    assert app.if_wind_holds(*wind_holds((15, 90), (15, 90))) == ''             # still windy
     assert app.if_wind_holds(*wind_holds((4, 90), (15, 90), (0.2, 5, 95))) == ''   # no swell
+
+
+def page_at(now, wind_later):
+    """The whole page at a moment on 28 Dec, after a calm night. The forecast has enough swell for
+    Ocean Beach only, light
+    wind until 1pm, then wind_later. The buoy's last reading is chop, the one before it swell."""
+    def save(t, speed, deg, height, period, direction):
+        o = t.astimezone(timezone.utc).isoformat()
+        app.store.save_station({'observed_at': o, 'fetched_at': o, 'clarke_speed': speed, 'clarke_direction': deg})
+        app.store.save_buoys([{'buoy_id': config.PRIMARY_BUOY, 'observed_at': o, 'fetched_at': o,
+                               'wave_height': height, 'peak_period': period, 'wave_direction': direction}])
+
+    app.now_nz, app.catch_up = lambda: now, lambda: None
+    for t, r in HOURS.items():
+        if t.day >= 26 and r['height']:
+            save(t + timedelta(minutes=5), r['wind_speed'], r['wind_direction'], r['height'], r['period'] or 4, 90)
+    t = datetime(2026, 12, 27, 22, 5, tzinfo=NZ)
+    while t < now - timedelta(minutes=50):
+        save(t, 4, 270, 0.55, 11, 90)
+        t += timedelta(hours=1)
+    save(now - timedelta(minutes=40), 4, 270, 0.55, 12, 92)
+    save(now - timedelta(minutes=10), 4, 270, 0.6, 3, 310)
+    start = datetime(2026, 12, 26, tzinfo=NZ)
+    rows = []
+    for n in range(144):
+        t = start + timedelta(hours=n)
+        speed, deg = (4, 270) if t.hour < 13 else wind_later
+        rows.append({'valid_time': t, 'wave_height': 0.7, 'swell_height': 0.7, 'swell_period': 8.5, 'swell_direction': 95,
+                     'secondary_swell_height': None, 'secondary_swell_period': None, 'secondary_swell_direction': None,
+                     'wind_speed': speed, 'wind_direction': deg})
+    app.forecasts.update(rows={'bay': rows, 'coast': rows}, tried=time.monotonic())
+    app.store.save_forecast([{'valid_time': r['valid_time'].astimezone(timezone.utc).isoformat(), 'wind_speed': 6,
+                              'issued_on': (r['valid_time'].date() - timedelta(days=1)).isoformat()} for r in rows[:72]])
+    return app.app.test_client().get('/api/page').get_json()
+
+
+def test_the_page_at_six_in_the_morning():
+    page = page_at(datetime(2026, 12, 28, 6, 10, tzinfo=NZ), (15, 90))
+    assert page['title'] == 'Potential now at Ocean Beach and Waimārama'
+    assert page['detail'] == 'Light wind, small swell.'
+    assert page['next'] == 'Potential today: Ocean Beach and Waimārama 6am–1pm.', page['next']
+    # the last buoy reading was 3 second chop from the north-west, but there's swell under it
+    assert (page['waves']['height'], page['waves']['period'], page['waves']['from']) == (0.6, 12, 'east')
+    assert page['days']['yesterday'] and page['days']['today'].startswith('Light overnight.')
+    past = [h for h in page['hours'] if h['past']]
+    assert len(past) == 31 and all(h['expected'] == 6 and h['coast'] for h in past)
+
+
+def test_the_page_when_it_glasses_off_against_the_forecast():
+    page = page_at(datetime(2026, 12, 28, 17, 10, tzinfo=NZ), (15, 90))
+    assert page['title'] == 'Potential now at Ocean Beach and Waimārama'
+    assert page['detail'].startswith('Calmer than forecast') or page['detail'].startswith('Light wind')
+    assert page['next'] == 'Worth a look if the wind stays like this: Ocean Beach and Waimārama 5–9pm.', page['next']
 
 
 if __name__ == '__main__':
