@@ -355,24 +355,63 @@ def spot_day(hours):
 
 # ── Phone alerts ─────────────────────────────────────────────────────────────
 
+def check_wind(live, calls):
+    """One alert when the wind drops off or goes offshore, if a beach has the swell for it and there's
+    time to surf it. calls: see check_alerts. Returns the ids of the beaches it named."""
+    t = live['time']
+    shift = story.change(measured_hours(live, t - timedelta(hours=6)), {}, t, live['wind'])
+    status = 'cleaner' if shift and shift['cleaner'] else 'steady'
+    prev = store.get_spot_state('_wind') or {}
+    since = prev['since'] if prev.get('status') == status else iso_utc(t)
+    last_alert = prev.get('last_alert_at')
+
+    def already_told(c):
+        """This beach's own alert has just gone out, or went out for this same spell."""
+        return c['now']['status'] == 'cooking' and c['last_alert'] and (
+            parse_ts(c['last_alert']) >= parse_ts(c['since']) or t - parse_ts(c['last_alert']) < timedelta(hours=2))
+
+    # Only beaches that care about the wind, and only when they're at least a maybe.
+    worth = [c for c in calls if c['spot']['wind'] and c['now']['status'] != 'no' and not already_told(c)]
+    settled = t - parse_ts(since) >= timedelta(minutes=config.POLL_MINUTES * 1.5)
+    cooled = not last_alert or (parse_ts(last_alert) < parse_ts(since) and t - parse_ts(last_alert)
+                                >= timedelta(hours=config.WIND_ALERT_COOLDOWN_HOURS))
+    named = set()
+    if (status == 'cleaner' and worth and settled and cooled and can_buzz(t)
+            and rules.is_daylight(t + timedelta(minutes=config.WIND_ALERT_LIGHT_MIN))):
+        lines = [f"{shift['detail']} That's at the port."] + [words.beach_line(c['spot'], c['now']) for c in worth]
+        if alerts.send(shift['title'], '\n'.join(lines), priority='high', tags='dash,ocean'):
+            last_alert = iso_utc(t)
+            named = {c['spot']['id'] for c in worth}
+    store.set_spot_state('_wind', status, since, last_alert)
+    return named
+
+
 def check_alerts():
     live = live_conditions()
     t = live['time']
+    calls = []
     for spot in config.SPOTS:
-        now = spot_now(spot, live)
-        prev = store.get_spot_state(spot['id'])
-        prev_status = prev['status'] if prev else None
-        since = prev['since'] if prev and prev_status == now['status'] else iso_utc(t)
-        last_alert = prev.get('last_alert_at') if prev else None
-        if now['status'] == 'cooking':
-            settled = (t - parse_ts(since)) >= timedelta(minutes=config.POLL_MINUTES * 1.5)
+        now, prev = spot_now(spot, live), store.get_spot_state(spot['id']) or {}
+        calls.append({'spot': spot, 'now': now, 'last_alert': prev.get('last_alert_at'),
+                      'since': prev['since'] if prev.get('status') == now['status'] else iso_utc(t)})
+    try:
+        named = check_wind(live, calls)
+    except Exception as e:   # never let this one stop the beach alerts below
+        logger.warning('Wind alert check failed: %s', e)
+        named = set()
+    for c in calls:
+        spot, now, last_alert = c['spot'], c['now'], c['last_alert']
+        if now['status'] == 'cooking' and spot['id'] in named:
+            last_alert = iso_utc(t)   # the wind alert has just said so, don't buzz twice
+        elif now['status'] == 'cooking':
+            settled = (t - parse_ts(c['since'])) >= timedelta(minutes=config.POLL_MINUTES * 1.5)
             cooled = not last_alert or (t - parse_ts(last_alert)) >= timedelta(
                 hours=config.ALERT_COOLDOWN_HOURS)
             if settled and cooled and can_buzz(t):
                 if alerts.send(f"Potential at {spot['name']}", f"{words.conditions_line(now['cond'])}. {spot['watch']}",
                                priority='high', tags='ocean,surfer'):
                     last_alert = iso_utc(t)
-        store.set_spot_state(spot['id'], now['status'], since, last_alert)
+        store.set_spot_state(spot['id'], now['status'], c['since'], last_alert)
 
 
 def morning_digest():
@@ -397,9 +436,9 @@ def day_start(date):
     return datetime(date.year, date.month, date.day, tzinfo=NZ_TZ)
 
 
-def measured_hours(live):
-    """The last two days as the port's instruments saw them, averaged by the hour."""
-    since = min(day_start(live['time'].date() - timedelta(days=1)), live['time'] - timedelta(hours=28))
+def measured_hours(live, since=None):
+    """The last two days (or since a given time) as the port's instruments saw them, averaged by the hour."""
+    since = since or min(day_start(live['time'].date() - timedelta(days=1)), live['time'] - timedelta(hours=28))
     wind, waves = {}, {}
     for r in store.station_since(since):
         if r['clarke_speed'] is not None:

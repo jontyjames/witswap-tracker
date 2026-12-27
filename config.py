@@ -119,5 +119,7 @@ WIND_STATIONS = {
 NTFY_TOPIC = os.environ.get('NTFY_TOPIC', '').strip()
 NTFY_SERVER = os.environ.get('NTFY_SERVER', 'https://ntfy.sh').rstrip('/')
 ALERT_COOLDOWN_HOURS = 6     # don't re-alert the same spot within this
+WIND_ALERT_COOLDOWN_HOURS = 4   # same, for "the wind has dropped off" and "gone offshore"
+WIND_ALERT_LIGHT_MIN = 60    # no wind alert with less daylight left than this
 FEED_ALERT_MINUTES = 60      # phone alert (and Uptime Robot "down") when no data for this long
 DIGEST_HOUR = 6              # morning "coming up today" message, local hour

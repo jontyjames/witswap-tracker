@@ -138,7 +138,8 @@ def swell_trend(hours, now):
 
 
 def change(hours, expected, now, wind):
-    """The thing worth noticing right now, or None: {'title', 'detail'}.
+    """The thing worth noticing right now, or None: {'title', 'detail', 'cleaner'}. 'cleaner' means
+    a messy wind has just died or swung offshore, which is worth a phone alert if there's swell.
 
     hours: measured. expected: {hour: knots} from the forecast made the day before.
     wind: the last 20 minutes at the port, {'wind_speed', 'wind_direction'}."""
@@ -163,17 +164,19 @@ def change(hours, expected, now, wind):
         top_t, top = max(messy, key=lambda m: m[1]['wind_speed'])
         was = f"{top['wind_speed']:.0f} knots at {_hour(top_t)}, {speed:.0f} now.{said}"
         if speed <= LIGHT and top['wind_speed'] - speed >= 4:
-            return {'title': 'The wind has dropped off', 'detail': was}
+            return {'title': 'The wind has dropped off', 'detail': was, 'cleaner': True}
         if len(messy) >= 2 and _state(speed, deg) == 'offshore':
-            return {'title': 'The wind has gone offshore', 'detail': was}
+            was = (f"{speed:.0f} knots off the land now. It was {top['wind_speed']:.0f} from the "
+                   f"{rules.direction_word(top['wind_direction'])} at {_hour(top_t)}.{said}")
+            return {'title': 'The wind has gone offshore', 'detail': was, 'cleaner': True}
     if calmer:
-        return {'title': 'Calmer than forecast', 'detail': f'{speed:.0f} knots at the port.{said}'}
+        return {'title': 'Calmer than forecast', 'detail': f'{speed:.0f} knots at the port.{said}', 'cleaner': False}
     if windier:
-        return {'title': 'Windier than forecast', 'detail': f'{speed:.0f} knots at the port.{said}'}
+        return {'title': 'Windier than forecast', 'detail': f'{speed:.0f} knots at the port.{said}', 'cleaner': False}
     lately = [r for _, r in past[:3]]
     if (speed >= LIGHT + 4 and _state(speed, deg) == 'messy' and len(lately) == 3
             and sum(_state(r['wind_speed'], r['wind_direction']) == 'light' for r in lately) >= 2):
-        return {'title': 'The wind has come up', 'detail': f'{speed:.0f} knots now, after a light spell.'}
+        return {'title': 'The wind has come up', 'detail': f'{speed:.0f} knots now, after a light spell.', 'cleaner': False}
     return None
 
 

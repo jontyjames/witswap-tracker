@@ -7,7 +7,8 @@ the port's weather-and-tide page) every 5 minutes: the wave buoy, the port wind 
 the tide gauge. The page is one snapshot: what's changed, a run-through of yesterday, today and
 tomorrow in plain words, and the same three days drawn underneath (wind against what was forecast
 the day before, swell, tide, and when each of three spots has potential), plus a live wind map.
-ntfy sends a phone alert when a spot has potential.
+ntfy sends a phone alert when a spot has potential, and when the wind drops off or goes offshore
+while a beach has the swell for it.
 
 ## Files
 
@@ -46,6 +47,7 @@ pip install -r requirements.txt
 python app.py        # http://localhost:5000
 python tests/test_swell.py
 python tests/test_story.py   # replays a real week, saved in tests/saved_hours.txt
+python tests/test_alerts.py  # runs made-up days through the phone alerts
 ```
 
 ## Each year
@@ -63,6 +65,7 @@ Add next year's LINZ tide table to `data/`:
 - The port buoy can't see that south swell either, so for the open coast the forecast is used whenever it shows more swell than the buoy.
 - **Calmer or windier than forecast** compares the port wind with the forecast made the day before (later forecasts correct themselves, so they can't be used). Over 20 to 27 Dec 2026 the port read about 2 knots above that forecast, so "calmer" needs a 3 knot gap and "windier" needs 8, two hours running.
 - "Worth a look if the wind stays like this" re-rates the next four hours with the real wind in place of the forecast wind. The port isn't the beach, so treat it as a nudge to check.
+- **Wind alert:** sent when a messy port wind dies (down 4 knots or more, to 8 or less) or swings offshore, a beach is at least a Maybe, and there's an hour of light left. At most one per change and one every 4 hours. If it names a beach that's on, that beach's own alert stays quiet, and the other way round. Over 20 to 27 Dec 2026 the wind did this in daylight three times with some swell about, but never with enough for a Maybe.
 - The Tangoio buoy's times are read as standard time (the council site doesn't use daylight saving) and it can run a couple of hours behind, so the page shows each station's age and drops anything over 6 hours old.
 - "Mean Direct" is the average direction across all the waves, so wind chop pulls it away from the swell direction.
 - The forecast gives mean period, and the buoy gives peak period. `FORECAST_PERIOD_FACTOR` (1.3) converts between them. Check it against the stored data after a few weeks.

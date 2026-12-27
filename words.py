@@ -41,6 +41,14 @@ def conditions_line(c):
             f"with {wind(c.get('wind_speed'), c.get('wind_direction'))['text']}")
 
 
+def beach_line(spot, call):
+    """One beach in a phone alert: 'Awatoto: maybe (weak swell). Medium swell from the east (0.9 m, ...).'"""
+    why = f" ({reason(call['checks']).lower()})" if call['status'] != 'cooking' else ''
+    c = call['cond']
+    return (f"{spot['name']}: {STATUS[call['status']].lower()}{why}. "
+            f"{swell_line(c['height'], c['period'], c['direction'])}.")
+
+
 def hour(dt):
     return f"{dt.hour % 12 or 12}{'am' if dt.hour < 12 else 'pm'}"
 
