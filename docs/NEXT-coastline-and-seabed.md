@@ -48,3 +48,12 @@ Wind sources found:
 - Eastland Port breakwater and Poverty Bay winds: image only.
 
 Plan: a map with an arrow per station, Open-Meteo model wind as faint background arrows, and each spot coloured offshore, cross or onshore from its beach-facing angle.
+
+## Seabed first look (27 Dec 2026)
+
+- GEBCO 2020 depths are readable free through `https://api.opentopodata.org/v1/gebco2020` (100 points a call, 1 call a second). Grid is about 450 m, so no use for river bars or reefs.
+- Shelf inside the bay slopes gently. The shelf edge runs roughly from Cape Kidnappers to south of Mahia. Deep water sits close to Waimarama and Ocean Beach.
+- A shallower ridge runs south from Portland Island, with a deeper trough west of it.
+- Straight-line swell windows (headlands only, no bending): see the chat of 27 Dec, or recompute from Cape Kidnappers (-39.645, 177.095) and Portland Island (-39.30, 177.87).
+- Gibb 1962 drew refraction diagrams for the bay: little refraction overall except near Cape Kidnappers and Portland Island.
+- Forecast height offshore is not beach height: a south swell runs along Waimarama but meets Mohaka nearly head on.
