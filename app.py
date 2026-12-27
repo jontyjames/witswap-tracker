@@ -300,11 +300,12 @@ def spot_swell(spot, live):
 
 
 def current_forecast(point='bay'):
-    """Hourly forecast rows for a point. Refreshes itself when over an hour old: waits for the
-    first one, later ones load in the background. Falls back to the saved forecast."""
+    """Hourly forecast rows for a point. Refreshes itself when over an hour old: in the
+    background if it's only just old, but the page waits for the first one of the day rather
+    than showing last night's. Falls back to the saved forecast."""
     age = time.monotonic() - forecasts['tried']
     if age > (3900 if forecasts['rows'] else 300):
-        if forecasts['rows']:
+        if forecasts['rows'] and age < 7200:
             threading.Thread(target=refresh_forecast, daemon=True).start()
         else:
             refresh_forecast()

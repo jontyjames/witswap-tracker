@@ -186,6 +186,24 @@ def test_forecast_over_an_hour_old_is_replaced():
     assert app.current_forecast('coast')[0]['swell_height'] == 1.7
 
 
+def test_first_look_after_a_quiet_night_waits_for_the_new_forecast():
+    old = {'valid_time': app.now_nz(), **forecast_row((0.3, 5, 90), wind=(5, 280))}
+    new = {**old, 'swell_height': 1.7}
+    app.forecasts.update(rows={'bay': [old], 'coast': [old]}, tried=time.monotonic() - 6 * 3600)
+
+    def slow():
+        time.sleep(0.3)
+        return {'bay': [new], 'coast': [new]}
+    app.forecast.fetch = slow
+    assert app.current_forecast('coast')[0]['swell_height'] == 1.7
+
+    def down():
+        raise OSError('forecast site is down')
+    app.forecasts['tried'] = time.monotonic() - 6 * 3600
+    app.forecast.fetch = down
+    assert app.current_forecast('coast')[0]['swell_height'] == 1.7   # keeps the last one it had
+
+
 def test_wind_station_pages_are_read():
     tangoio = winds.parse_tangoio('<td>Avg Wind Speed</td><td>10.2 knots</td><td>27-12-26 18:55:25</td>'
                                   '<td>Avg Wind Direction</td><td>46.1 deg True</td><td>27-12-26 18:55:25</td>')
