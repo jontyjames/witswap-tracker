@@ -1,11 +1,12 @@
-"""Spot rules: is it on?
+"""Spot rules: could it be on?
 
-Each spot gets a status:
-  'cooking' - every condition is met
-  'maybe'   - one condition is off, or the swell is just under
-  'no'      - otherwise
+Each spot gets a status (words.py turns these into what people read):
+  'cooking' - every condition is met            -> "Potential"
+  'maybe'   - one condition is off, or the swell is just under -> "Maybe"
+  'no'      - otherwise                         -> "Not likely"
 """
-from datetime import datetime, timedelta
+import math
+from datetime import timedelta
 
 import config
 import tides
@@ -14,8 +15,16 @@ COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
            'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
 
 
+DIRECTIONS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west']
+
+
 def compass(deg):
     return COMPASS[int(round(deg / 22.5)) % 16] if deg is not None else '?'
+
+
+def direction_word(deg):
+    """'north', 'north-east' ... for people who don't read compass letters."""
+    return DIRECTIONS[int(round(deg / 45)) % 8] if deg is not None else None
 
 
 def in_range(deg, lo, hi):
@@ -29,52 +38,59 @@ def wind_ok(speed, direction):
     if speed is None:
         return False, 'no wind data'
     if speed <= config.LIGHT_WIND_KN:
-        return True, f'light {speed:.0f} kn {compass(direction)}'
+        return True, f'light, {speed:.0f} knots'
     if in_range(direction, *config.OFFSHORE_WIND) and speed <= config.MAX_OFFSHORE_KN:
-        return True, f'offshore {compass(direction)} {speed:.0f} kn'
+        return True, f'off the land, {speed:.0f} knots'
     if in_range(direction, *config.OFFSHORE_WIND):
-        return False, f'offshore but strong, {compass(direction)} {speed:.0f} kn'
-    return False, f'onshore {compass(direction)} {speed:.0f} kn'
+        return False, f'off the land but strong, {speed:.0f} knots'
+    return False, f'from the {direction_word(direction)}, {speed:.0f} knots'
 
 
 def evaluate(spot, c, when):
-    """c: height, period, direction, wind_speed, wind_direction. when: aware datetime."""
+    """c: height, period, direction, wind_speed, wind_direction. when: aware datetime.
+    Each check: name, ok, detail (numbers), need (plain English), short (why not, if special)."""
     checks, near_miss = [], False
     h, p = c.get('height'), c.get('period')
 
     ok = h is not None and h >= spot['min_height']
     near_miss |= (not ok and h is not None and h >= spot['min_height'] * 0.85)
     checks.append({'name': 'Swell', 'ok': ok,
-                   'detail': f"{h:.2f} m (needs {spot['min_height']})" if h is not None else 'no data'})
+                   'need': f"Swell of {spot['min_height']:g} m or more",
+                   'detail': f'{h:.1f} m' if h is not None else 'no data'})
 
     ok = p is not None and p >= spot['min_period']
     near_miss |= (not ok and p is not None and p >= spot['min_period'] - 1)
     checks.append({'name': 'Period', 'ok': ok,
-                   'detail': f"{p:.1f} s (needs {spot['min_period']:g}+)" if p is not None else 'no data'})
+                   'need': f"Waves {spot['min_period']:g} seconds apart or more",
+                   'detail': f'{p:.0f} seconds' if p is not None else 'just chop'})
 
     if spot.get('swell_dir'):
         lo, hi = spot['swell_dir']
         d = c.get('direction')
         checks.append({'name': 'Direction', 'ok': in_range(d, lo, hi),
-                       'detail': f"{d:.0f}° {compass(d)} (needs {lo}-{hi}°)" if d is not None else 'no data'})
+                       'need': f'Swell from the {direction_word((lo + hi) / 2)}',
+                       'detail': f'from the {direction_word(d)}' if d is not None else 'no swell'})
 
     if spot.get('wind'):
         ok, detail = wind_ok(c.get('wind_speed'), c.get('wind_direction'))
-        checks.append({'name': 'Wind', 'ok': ok, 'detail': detail})
+        checks.append({'name': 'Wind', 'ok': ok, 'detail': detail,
+                       'need': 'Light wind, or wind off the land',
+                       'short': 'Too windy' if in_range(c.get('wind_direction'), *config.OFFSHORE_WIND) else 'Onshore'})
 
     tide_rule = spot.get('tide')
     if tide_rule:
         st = tides.state_at(when)
         if tide_rule == 'rising':
             ok = bool(st and st['rising'])
-            checks.append({'name': 'Tide', 'ok': ok,
-                           'detail': 'incoming' if ok else 'outgoing'})
+            checks.append({'name': 'Tide', 'ok': ok, 'need': 'Tide coming in',
+                           'detail': 'coming in' if ok else 'going out'})
         elif isinstance(tide_rule, tuple) and tide_rule[0] == 'high':
             hrs = st and st['hours_from_high']
             ok = hrs is not None and abs(hrs) <= tide_rule[1]
-            detail = (f'{abs(hrs):.1f} h {"after" if hrs > 0 else "before"} high'
+            detail = (f'{abs(hrs):.1f} hours {"after" if hrs > 0 else "before"} high'
                       if hrs is not None else 'unknown')
-            checks.append({'name': 'Tide', 'ok': ok, 'detail': detail})
+            checks.append({'name': 'Tide', 'ok': ok, 'detail': detail,
+                           'need': f'Within {tide_rule[1]:g} hours of high tide'})
 
     fails = [x for x in checks if not x['ok']]
     swell_fail = [x for x in fails if x['name'] in ('Swell', 'Period')]
@@ -87,16 +103,27 @@ def evaluate(spot, c, when):
     return {'status': status, 'checks': checks}
 
 
-def forecast_swell(r):
+def exposure(spot, direction):
+    """How much of a swell's height reaches the beach, 0 to 1. The energy landing on a beach falls
+    with the cosine of the angle it arrives at, and height goes with the square root of energy."""
+    if not spot or spot.get('faces') is None or direction is None:
+        return 1.0
+    return math.sqrt(max(math.cos(math.radians(direction - spot['faces'])), 0))
+
+
+def forecast_swell(r, spot=None):
     """The swell in a forecast row, ignoring wind chop and anything outside the Hawke's Bay window.
 
     Open-Meteo splits the sea into a primary swell, a secondary swell and wind waves.
     Returns {'height', 'period', 'direction'}: the combined height of the swell trains
     inside the window, with period (as an estimated peak) and direction from the biggest.
+    With a spot, each train is first cut down to what reaches that beach.
     """
     trains = [(r.get(f'{k}_height'), r.get(f'{k}_period'), r.get(f'{k}_direction'))
               for k in ('swell', 'secondary_swell')]
-    trains = [t for t in trains if t[0] and in_range(t[2], *config.SWELL_WINDOW)]
+    trains = [(t[0] * exposure(spot, t[2]), *t[1:]) for t in trains
+              if t[0] and in_range(t[2], *config.SWELL_WINDOW)]
+    trains = [t for t in trains if t[0] > 0]
     if not trains:
         return {'height': 0.0, 'period': None, 'direction': None}
     big = max(trains, key=lambda t: t[0])
@@ -111,33 +138,40 @@ def is_real_swell(sw):
                 and (sw['period'] or 0) >= config.REAL_SWELL_MIN_PERIOD)
 
 
-def forecast_conditions(r):
+def forecast_conditions(r, spot=None):
     """Forecast row -> the same shape the rules use for live buoy data."""
-    return {**forecast_swell(r),
+    return {**forecast_swell(r, spot),
             'wind_speed': r.get('wind_speed'), 'wind_direction': r.get('wind_direction')}
 
 
-def windows(spot, forecast_rows, start, hours):
-    """Group forecast hours (daylight only) into windows where the spot is cooking or maybe."""
-    end = start + timedelta(hours=hours)
-    out, cur = [], None
-    for r in forecast_rows:
-        t = r['valid_time']
-        if t < start - timedelta(hours=1) or t > end:
-            continue
-        daylight = config.DAYLIGHT[0] <= t.hour < config.DAYLIGHT[1]
-        cond = forecast_conditions(r)
-        res = evaluate(spot, cond, t) if daylight else None
-        status = res['status'] if res else 'no'
-        if status in ('cooking', 'maybe'):
-            if cur and cur['end'] == t and cur['status'] == status:
-                cur['end'] = t + timedelta(hours=1)
-            else:
-                cur = {'start': t, 'end': t + timedelta(hours=1), 'status': status,
-                       'swell': cond['height'], 'period': cond['period'],
-                       'wind': f"{compass(r['wind_direction'])} {r['wind_speed']:.0f} kn"
-                       if r['wind_speed'] is not None else ''}
-                out.append(cur)
-        else:
-            cur = None
-    return [{**w, 'start': w['start'].isoformat(), 'end': w['end'].isoformat()} for w in out]
+def is_daylight(t):
+    return config.DAYLIGHT[0] <= t.hour < config.DAYLIGHT[1]
+
+
+def windows(hours):
+    """Group a run of graded hours into windows of the same status ('cooking' or 'maybe').
+
+    hours: [{'t', 'status', 'cond', 'checks'}] in time order. Each window keeps the
+    conditions from its middle hour, which describes it better than its first."""
+    out, run = [], []
+
+    def close():
+        if run:
+            out.append({'start': run[0]['t'], 'end': run[-1]['t'] + timedelta(hours=1),
+                        'status': run[0]['status'], 'cond': run[len(run) // 2]['cond'],
+                        'checks': run[len(run) // 2]['checks']})
+            run.clear()
+
+    for h in hours:
+        if run and (h['status'] != run[0]['status'] or h['t'] != run[-1]['t'] + timedelta(hours=1)):
+            close()
+        if h['status'] in ('cooking', 'maybe'):
+            run.append(h)
+    close()
+    return out
+
+
+def best_window(hours):
+    """The best window in a run of hours: potential beats maybe, then the longest wins."""
+    return max(windows(hours), default=None,
+               key=lambda w: (w['status'] == 'cooking', w['end'] - w['start']))

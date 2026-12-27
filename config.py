@@ -9,19 +9,13 @@ import os
 # but 5 minutes is plenty to follow how things are shifting.
 POLL_MINUTES = int(os.environ.get('POLL_MINUTES', 5))
 
-# How much history the charts show (hours).
-HISTORY_HOURS = 48
-# How far ahead the forecast overlay and "coming up" windows go (hours).
+# How far ahead to use the saved forecast if the live one can't be reached (hours).
 FORECAST_HOURS = 72
 
-# ── The two buoys on the Port of Napier page ──
-# Labels are what the page shows. Fill in names/locations once we know which is which.
-BUOYS = {
-    'TAS00170': {'label': 'Port buoy', 'colour': '#4fd1c5'},
-}
-# The port feed currently reports one buoy (TAS00170; it also lists the same readings as
-# TAB00140, which the reader drops). If more buoys report, the spot calls use whichever
-# shows the longest-period swell; PRIMARY_BUOY only breaks ties and gets the "main" styling.
+# ── The port buoy ──
+# The port feed reports one buoy (TAS00170; it also lists the same readings as TAB00140,
+# which the reader drops). If more buoys report, the spot calls use whichever shows the
+# longest-period swell; PRIMARY_BUOY breaks ties and is the one the page shows.
 PRIMARY_BUOY = os.environ.get('PRIMARY_BUOY', 'TAS00170')
 # Readings at or above this period count as swell (below it is wind chop).
 SWELL_MIN_PERIOD = 8.0
@@ -36,10 +30,14 @@ SWELL_WINDOW = (45, 185)     # NE to S, plus 5 deg because the buoy reads southe
 REAL_SWELL_MIN_HEIGHT = 0.4  # metres
 REAL_SWELL_MIN_PERIOD = 8.0  # seconds (estimated peak)
 
-# ── Forecast location (Open-Meteo, free, no key) ──
-# A point just off Awatoto, so the model sees open ocean.
-FORECAST_LAT = -39.55
-FORECAST_LON = 177.00
+# ── Forecast points (Open-Meteo, free, no key) ──
+# 'sea' is where swell is read, 'wind' where wind is read. Cape Kidnappers shelters the bay
+# from the south, so the open coast needs its own point: a south swell can be three times
+# bigger off Ocean Beach than off Awatoto. Only the 'bay' point is saved to the database.
+FORECAST_POINTS = {
+    'bay': {'sea': (-39.55, 177.00), 'wind': (-39.55, 177.00), 'label': 'Awatoto'},
+    'coast': {'sea': (-39.79, 177.12), 'wind': (-39.75, 177.02), 'label': 'Ocean Beach'},
+}
 # The forecast gives each swell train's MEAN period; the buoy reports PEAK period, which
 # runs higher. Forecast swell periods are multiplied by this before the rules see them.
 # NOT CALIBRATED: a starting guess. Check it against stored buoy-vs-forecast data after
@@ -51,33 +49,40 @@ OFFSHORE_WIND = (200, 340)   # SW through W to NW
 LIGHT_WIND_KN = 8            # at or below this, any direction counts as "light"
 MAX_OFFSHORE_KN = 20         # offshore but stronger than this is too blown out
 
-# Daylight hours for the "coming up" windows (local time, 24h).
+# Hours worth rating (local time, 24h).
 DAYLIGHT = (6, 20)
 
 # ── Spot rules ──
 # Each rule needs: swell (height, period, optional direction window),
 # wind (offshore or light), and an optional tide rule.
+#   point                  -> which forecast point the spot reads
+#   faces                  -> the way the beach looks out to sea. Swell coming at an angle
+#                             loses size (energy along the beach falls with the angle), so a
+#                             south swell counts for about half at Waimārama. None = no change.
+#   watch                  -> what the numbers can't tell you, shown on the page
 #   tide 'rising'          -> incoming tide (after low, before high)
 #   tide ('high', 2.5)     -> within 2.5 h either side of high tide
 SPOTS = [
     {
         'id': 'awatoto',
         'name': 'Awatoto',
-        'note': 'Deep water, needs less swell for a head-high wave. Best on the push after low.',
+        'watch': "Needs a decent sandbar, and the tracker can't see the bar. Look before you commit.",
+        'point': 'bay',
+        'faces': None,
         'min_height': 0.8,
         'min_period': 12.0,
-        'good_period': 13.0,
         'swell_dir': (70, 110),
         'wind': 'offshore_or_light',
         'tide': 'rising',
     },
     {
         'id': 'waimarama',
-        'name': 'Waimārama / Ocean Beach',
-        'note': 'Turns on with a NW to SW wind, especially when it is light.',
+        'name': 'Ocean Beach and Waimārama',
+        'watch': 'South swell mostly runs past these beaches. The size shown is already cut down for that, but only roughly.',
+        'point': 'coast',
+        'faces': 100,
         'min_height': 0.65,
         'min_period': 10.0,
-        'good_period': 11.0,
         'swell_dir': None,
         'wind': 'offshore_or_light',
         'tide': None,
@@ -85,15 +90,26 @@ SPOTS = [
     {
         'id': 'stingray',
         'name': 'Stingray Bay',
-        'note': 'Ground swell around high tide. (Tide rule not confirmed yet: high or low?)',
+        'watch': 'The high tide rule is a guess until it has been checked against real days.',
+        'point': 'bay',
+        'faces': None,
         'min_height': 1.0,
         'min_period': 10.0,
-        'good_period': 11.0,
         'swell_dir': None,
         'wind': None,
         'tide': ('high', 2.5),
     },
 ]
+
+# ── Wind stations for the map ──
+# The port's own station is already polled. These two are read when someone opens the page,
+# at most once every WIND_STATION_MINUTES.
+WIND_STATION_MINUTES = 10
+WIND_STATIONS = {
+    'port': {'name': 'Napier Port', 'at': (-39.475, 176.92)},
+    'tangoio': {'name': 'Tangoio buoy', 'at': (-39.385, 176.949)},
+    'temata': {'name': 'Te Mata ridge top', 'at': (-39.69, 176.905)},
+}
 
 # ── Phone alerts (ntfy.sh) ──
 # Set NTFY_TOPIC in Render's environment. Leave empty to switch alerts off.

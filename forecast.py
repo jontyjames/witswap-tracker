@@ -14,23 +14,18 @@ MARINE_URL = 'https://marine-api.open-meteo.com/v1/marine'
 WEATHER_URL = 'https://api.open-meteo.com/v1/forecast'
 
 
-def fetch():
-    """Return a list of hourly rows (valid_time as aware datetime), past 2 days + next 3."""
-    common = {'latitude': config.FORECAST_LAT, 'longitude': config.FORECAST_LON,
-              'timezone': 'Pacific/Auckland', 'past_days': 2, 'forecast_days': 4}
-    marine = requests.get(MARINE_URL, params={
-        **common, 'hourly': 'swell_wave_height,swell_wave_period,swell_wave_direction,'
-                            'secondary_swell_wave_height,secondary_swell_wave_period,'
-                            'secondary_swell_wave_direction,wind_wave_height,'
-                            'wave_height,wave_period,wave_direction'},
-        timeout=20)
-    marine.raise_for_status()
-    weather = requests.get(WEATHER_URL, params={
-        **common, 'hourly': 'wind_speed_10m,wind_direction_10m,wind_gusts_10m',
-        'wind_speed_unit': 'kn'}, timeout=20)
-    weather.raise_for_status()
+def _get(url, where, **params):
+    """One request for every forecast point: Open-Meteo answers with a list, one per point."""
+    at = [p[where] for p in config.FORECAST_POINTS.values()]
+    r = requests.get(url, timeout=20, params={
+        'latitude': ','.join(str(a) for a, _ in at), 'longitude': ','.join(str(o) for _, o in at),
+        'timezone': 'Pacific/Auckland', 'past_days': 2, 'forecast_days': 4, **params})
+    r.raise_for_status()
+    body = r.json()
+    return [b['hourly'] for b in (body if isinstance(body, list) else [body])]
 
-    m, w = marine.json()['hourly'], weather.json()['hourly']
+
+def _rows(m, w):
     wind = {t: i for i, t in enumerate(w['time'])}
     rows = []
     for i, t in enumerate(m['time']):
@@ -52,3 +47,15 @@ def fetch():
             'wind_gust': w['wind_gusts_10m'][j] if j is not None else None,
         })
     return rows
+
+
+def fetch():
+    """{point: hourly rows} (valid_time as aware datetime), past 2 days + next 3."""
+    marine = _get(MARINE_URL, 'sea',
+                  hourly='swell_wave_height,swell_wave_period,swell_wave_direction,'
+                         'secondary_swell_wave_height,secondary_swell_wave_period,'
+                         'secondary_swell_wave_direction,wind_wave_height,'
+                         'wave_height,wave_period,wave_direction')
+    weather = _get(WEATHER_URL, 'wind', wind_speed_unit='kn',
+                   hourly='wind_speed_10m,wind_direction_10m,wind_gusts_10m')
+    return {name: _rows(m, w) for name, m, w in zip(config.FORECAST_POINTS, marine, weather)}

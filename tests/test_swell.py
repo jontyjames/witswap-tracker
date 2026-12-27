@@ -1,7 +1,9 @@
-"""Swell-picking and spot-rule tests. Run: python -m pytest tests  (or: python tests/test_swell.py)"""
+"""Swell-picking, spot-rule and page tests. Run: python -m pytest tests  (or: python tests/test_swell.py)"""
+import json
 import os
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -13,6 +15,7 @@ os.environ['SQLITE_PATH'] = os.path.join(tempfile.mkdtemp(), 'test.db')
 import app    # noqa: E402
 import config  # noqa: E402
 import rules  # noqa: E402
+import winds  # noqa: E402
 
 NZ = ZoneInfo('Pacific/Auckland')
 AWATOTO = next(s for s in config.SPOTS if s['id'] == 'awatoto')
@@ -97,6 +100,62 @@ def test_feed_mirrored_buoy_ids_are_kept_once():
     assert [(b['buoy_id'], b['observed_at'].hour, b['observed_at'].minute) for b in out] == \
         [('TAS00170', 16, 10), ('TAS00170', 16, 40)]
     assert out[0]['observed_at'].utcoffset().total_seconds() == 13 * 3600  # NZDT
+
+
+def page_with(swell, wind=(5, 280)):
+    """The page data when every forecast hour, at both points, has this swell and wind."""
+    now = app.now_nz().replace(minute=0, second=0, microsecond=0)
+    start = now.replace(hour=0) - timedelta(days=1)
+    rows = [{'valid_time': start + timedelta(hours=n), **forecast_row(swell, wind=wind)} for n in range(120)]
+    app.forecasts.update(rows={'bay': rows, 'coast': rows}, tried=time.monotonic())
+    app.catch_up = lambda: None   # no network in tests
+    r = app.app.test_client().get('/api/page')
+    assert r.status_code == 200
+    return r.get_json()
+
+
+def test_south_swell_is_cut_down_at_ocean_beach_but_easterly_is_not():
+    south = rules.forecast_swell(forecast_row((1.0, 9, 177)), WAIMARAMA)
+    east = rules.forecast_swell(forecast_row((1.0, 9, 100)), WAIMARAMA)
+    assert 0.4 < south['height'] < 0.55 and east['height'] == 1.0
+    assert rules.forecast_swell(forecast_row((1.0, 9, 177)), AWATOTO)['height'] == 1.0
+
+
+def test_quiet_days_still_say_something_in_every_cell():
+    page = page_with((0.2, 5, 90))
+    assert page['headline']['status'] == 'no' and page['headline']['date'] is None
+    for s in page['spots']:
+        assert len(s['days']) == 5 and all(len(d['hours']) == 24 for d in s['days'])
+        for d in s['days'][2:]:
+            assert d['call']['label'] == 'Not likely' and d['call']['reason'] == 'Too small'
+
+
+def test_good_day_is_called_potential_with_hours():
+    page = page_with((1.4, 10, 95))
+    assert page['headline']['text'].startswith('Potential at ')
+    tomorrow = next(s for s in page['spots'] if s['id'] == 'waimarama')['days'][2]['call']
+    assert (tomorrow['label'], tomorrow['when'], tomorrow['reason']) == ('Potential', '6am–8pm', '')
+
+
+def test_nobody_ever_reads_the_word_cooking():
+    page = page_with((1.4, 10, 95))
+    text = json.dumps(page).replace('"status": "cooking"', '')
+    assert 'cooking' not in text.lower()
+    sent = []
+    app.alerts.send = lambda title, body='', **kw: sent.append(f'{title} {body}') or True
+    app.morning_digest()
+    assert all('cooking' not in s.lower() for s in sent)
+
+
+def test_wind_station_pages_are_read():
+    tangoio = winds.parse_tangoio('<td>Avg Wind Speed</td><td>10.2 knots</td><td>27-12-26 18:55:25</td>'
+                                  '<td>Avg Wind Direction</td><td>46.1 deg True</td><td>27-12-26 18:55:25</td>')
+    assert (tangoio['speed'], tangoio['direction']) == (10.2, 46.1)
+    assert tangoio['observed_at'].utcoffset() == timedelta(hours=12)
+    assert winds.parse_tangoio('<p>Site offline</p>') is None
+    ridge = winds.parse_temata("var gd_speed = [5,10];var gd_direction = [340,350];"
+                               "var unt = ['2026/12/27 21:31:42','2026/12/27 21:41:42'];")
+    assert round(ridge['speed'], 1) == 5.4 and ridge['direction'] == 350 and ridge['observed_at'].minute == 41
 
 
 if __name__ == '__main__':

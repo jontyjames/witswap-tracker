@@ -44,10 +44,8 @@ def parse_waves(rows):
     The feed lists the same reading under more than one buoy ID (e.g. TAS00170 and TAB00140
     carry identical numbers), so a reading already seen at that time is kept only once.
     """
-    known = [config.PRIMARY_BUOY, *config.BUOYS]
     # Prefer the main buoy's ID for a reading listed under several IDs.
-    rows = sorted(rows, key=lambda r: known.index(r.get('CurrentBuoy'))
-                  if r.get('CurrentBuoy') in known else len(known))
+    rows = sorted(rows, key=lambda r: r.get('CurrentBuoy') != config.PRIMARY_BUOY)
     out, seen = [], set()
     for r in rows:
         vals = (r.get('SignificantWaveHeight'), r.get('PeakEnergyPeriod'), r.get('MeanTrueDirection'))

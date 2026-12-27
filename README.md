@@ -1,25 +1,29 @@
-# Marine Buoy Tracker (Napier)
+# Hawke's Bay Surf (marine buoy tracker)
 
 Live: https://marinebuoytracker.onrender.com/ (Render, kept awake by Uptime Robot)
 
 Reads the Port of Napier weather feed (`https://weatherapi.napierport.co.nz`, the JSON behind
 the port's weather-and-tide page) every 5 minutes: the wave buoy, the port wind station and
-the tide gauge. Shows 48 h of history with a
-forecast overlay, calls three spots (Awatoto, Waimārama / Ocean Beach, Stingray Bay),
-and sends phone alerts through ntfy when a spot switches on.
+the tide gauge. The page says in plain words which beach has potential and when, for three spots
+(Awatoto, Ocean Beach and Waimārama, Stingray Bay), then shows any day hour by hour from yesterday
+to three days ahead, with a live wind map. ntfy sends a phone alert when a spot has potential.
 
 ## Files
 
 | File | What it does |
 |---|---|
-| `config.py` | **All the numbers**: spot rules, wind groups, buoy names, poll interval, alerts |
-| `scraper.py` | Reads the port page (one block per buoy) |
-| `rules.py` | Spot rules → Cooking / Maybe / Not now, and forecast windows |
+| `config.py` | **All the numbers**: spot rules, forecast points, wind groups, poll interval, alerts |
+| `words.py` | **All the words** people read: Potential / Maybe / Not likely, sizes, wind, reasons |
+| `scraper.py` | Reads the port's JSON feed |
+| `winds.py` | Reads the Tangoio buoy and Te Mata ridge wind for the map |
+| `rules.py` | Spot rules, how much swell reaches each beach, and the good windows |
 | `tides.py` | LINZ tide predictions from `data/linz_napier_YYYY.csv` |
-| `forecast.py` | Open-Meteo swell + wind forecast (free, no key) |
+| `forecast.py` | Open-Meteo swell + wind forecast for each point (free, no key) |
 | `alerts.py` | ntfy phone notifications |
 | `storage.py` | Supabase if configured, otherwise local SQLite |
-| `app.py` | Flask app, scheduler, API |
+| `app.py` | Flask app, scheduler, API (`/api/page` feeds the page, `/api/winds` the map) |
+| `templates/index.html` | The whole page: styles, charts and map, no libraries |
+| `data/coast.json` | Coastline for the map, simplified from OpenStreetMap |
 
 ## Render environment variables
 
@@ -28,7 +32,7 @@ and sends phone alerts through ntfy when a spot switches on.
 | `SUPABASE_URL` | `https://lggmhvyedcewuujngihy.supabase.co` (project `marine-buoy-tracker`) |
 | `SUPABASE_SECRET_KEY` | Supabase → Project Settings → API Keys → secret key. Never commit it. |
 | `NTFY_TOPIC` | Your private ntfy topic name (long and random). Empty = alerts off. |
-| `PRIMARY_BUOY` | Optional. Defaults to `TAS06922`. |
+| `PRIMARY_BUOY` | Optional. Defaults to `TAS00170`. |
 
 Without the Supabase variables the app falls back to a local SQLite file, which Render wipes on every restart.
 
@@ -37,6 +41,7 @@ Without the Supabase variables the app falls back to a local SQLite file, which 
 ```
 pip install -r requirements.txt
 python app.py        # http://localhost:5000
+python tests/test_swell.py
 ```
 
 ## Each year
@@ -49,6 +54,9 @@ Add next year's LINZ tide table to `data/`:
 - The old WITS page (`ponlapp.napierport.co.nz`) went offline on 11 Dec 2026; the tracker now reads the JSON feed.
 - The buoy reports every 30 minutes. Each poll saves all of today's buoy readings, so short outages leave no gaps. The feed lists the same reading under two IDs (TAS00170 and TAB00140); the reader keeps one.
 - **Watchdog:** `/api/health` answers 503 when no reading has arrived for an hour (point Uptime Robot at it; `/api/status` always answers 200), and ntfy sends "no data" / "data is back" alerts (daylight only). If the background scheduler ever stops, any request to `/api/status` or the page starts a catch-up poll.
-- The peak period flips between ground swell (e.g. 14 s) and the wind chop on top of it (3 s). Charts show these as dots, with chop faded. Spot calls use the latest long-period reading from the last 90 minutes.
+- The peak period flips between ground swell (e.g. 14 s) and the wind chop on top of it (3 s). Spot calls use the latest long-period reading from the last 90 minutes.
+- **Two forecast points.** Cape Kidnappers shelters the bay from the south, so Ocean Beach and Waimārama read their own point off the open coast. South swell is cut down for the angle it hits the beach (`faces` in `config.py`). That is simple geometry, not yet checked against real days.
+- The port buoy can't see that south swell either, so for the open coast the forecast is used whenever it shows more swell than the buoy.
+- The Tangoio buoy's times are read as standard time (the council site doesn't use daylight saving) and it can run a couple of hours behind, so the page shows each station's age and drops anything over 6 hours old.
 - "Mean Direct" is the average direction across all the waves, so wind chop pulls it away from the swell direction.
 - The forecast gives mean period, and the buoy gives peak period. `FORECAST_PERIOD_FACTOR` (1.3) converts between them. Check it against the stored data after a few weeks.
