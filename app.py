@@ -17,6 +17,8 @@ import config
 import forecast
 import rules
 import scraper
+import story
+import sun
 import tides
 import winds
 import words
@@ -109,13 +111,17 @@ def _poll():
             logger.warning('%s failed: %s', job.__name__, e)
 
 
+def can_buzz(t):
+    return rules.is_daylight(t) and t.hour >= config.QUIET_BEFORE
+
+
 def check_feed():
     """Phone alert when no new data has arrived for FEED_ALERT_MINUTES, and again when it's back."""
     h = tracker_health()
     down = h['age_minutes'] is None or h['age_minutes'] > config.FEED_ALERT_MINUTES
     prev = store.get_spot_state('_feed')
     was_down = bool(prev and prev['status'] == 'down')
-    daylight = config.DAYLIGHT[0] <= now_nz().hour < config.DAYLIGHT[1]
+    daylight = can_buzz(now_nz())
     if down and not was_down and daylight:  # overnight outages are reported at first light
         alerts.send('Surf tracker: no data', f"No readings from the port feed since "
                     f"{words.hour(parse_ts(h['last_reading'])) if h['last_reading'] else 'over 3 hours ago'}. "
@@ -323,10 +329,10 @@ def spot_now(spot, live):
 def spot_hours(spot, live):
     """Every daylight hour from now to the end of the forecast, graded. This hour uses live readings."""
     now = spot_now(spot, live)
-    out = [now] if rules.is_daylight(now['t']) else []
+    out = [now] if rules.is_daylight(live['time']) else []
     for r in current_forecast(spot['point']):
         t = r['valid_time']
-        if t > now['t'] and rules.is_daylight(t):
+        if t > now['t'] and rules.is_light_hour(t):
             cond = rules.forecast_conditions(r, spot)
             out.append({'t': t, 'cond': cond, **rules.evaluate(spot, cond, t)})
     return out
@@ -361,7 +367,7 @@ def check_alerts():
             settled = (t - parse_ts(since)) >= timedelta(minutes=config.POLL_MINUTES * 1.5)
             cooled = not last_alert or (t - parse_ts(last_alert)) >= timedelta(
                 hours=config.ALERT_COOLDOWN_HOURS)
-            if settled and cooled and rules.is_daylight(t):
+            if settled and cooled and can_buzz(t):
                 if alerts.send(f"Potential at {spot['name']}", f"{words.conditions_line(now['cond'])}. {spot['watch']}",
                                priority='high', tags='ocean,surfer'):
                     last_alert = iso_utc(t)
@@ -386,27 +392,17 @@ def index():
     return render_template('index.html', coast=COAST)
 
 
-def headline(spots):
-    """The one-line answer at the top of the page: the next potential, else the next maybe."""
-    calls = [(d['call'], d, s) for s in spots for d in s['days'] if d['call']]
-    for status in ('cooking', 'maybe'):
-        found = [c for c in calls if c[0]['status'] == status]
-        if found:
-            call, day, spot = min(found, key=lambda c: c[0]['start'])
-            when = {'Today': 'today', 'Tomorrow': 'tomorrow'}.get(day['label'], day['label'])
-            off = f"One thing is off: {call['reason'].lower()}. " if status == 'maybe' else ''
-            return {'text': f"{words.STATUS[status]} at {spot['name']}, {when} {call['when']}", 'status': status,
-                    'detail': f"{off}{call['summary']}.", 'spot': spot['id'], 'date': day['date']}
-    return {'text': 'Nothing lining up for the next few days', 'status': 'no', 'spot': spots[0]['id'],
-            'detail': 'You can still see what each day is missing below.', 'date': None}
+def day_start(date):
+    return datetime(date.year, date.month, date.day, tzinfo=NZ_TZ)
 
 
 def measured_hours(live):
-    """Yesterday and today as the port's instruments saw them, averaged by the hour."""
-    since = datetime.combine(live['time'].date() - timedelta(days=1), datetime.min.time(), NZ_TZ)
+    """The last two days as the port's instruments saw them, averaged by the hour."""
+    since = min(day_start(live['time'].date() - timedelta(days=1)), live['time'] - timedelta(hours=28))
     wind, waves = {}, {}
     for r in store.station_since(since):
-        wind.setdefault(parse_ts(r['observed_at']).replace(minute=0, second=0, microsecond=0), []).append(r)
+        if r['clarke_speed'] is not None:
+            wind.setdefault(parse_ts(r['observed_at']).replace(minute=0, second=0, microsecond=0), []).append(r)
     for r in store.buoys_since(since):
         if r['buoy_id'] == config.PRIMARY_BUOY:
             waves.setdefault(parse_ts(r['observed_at']).replace(minute=0, second=0, microsecond=0), []).append(r)
@@ -422,34 +418,84 @@ def measured_hours(live):
     return out
 
 
-def spot_timeline(spot, date, now, measured, forecast_by_hour, graded):
-    """24 hours for one spot. Up to now the wind is what the port measured, and so is the swell
-    for spots inside the bay. The port buoy can't see the open coast's south swell, so that
-    spot's swell is always the forecast model's. Past daylight hours are rated the same way."""
-    this_hour = now.replace(minute=0, second=0, microsecond=0)
+def forecast_hours(now):
+    """The hours still to come, in the same shape as measured_hours. Height is everything on the
+    water, chop included, because that's what the buoy measures."""
+    out = {}
+    for r in current_forecast('bay'):
+        if r['valid_time'] > now:
+            out[r['valid_time']] = {'wind_speed': r['wind_speed'], 'wind_direction': r['wind_direction'],
+                                    'height': r['wave_height'], 'period': rules.ground_swell_period(r)}
+    return out
+
+
+def day_ahead_wind(now):
+    """{hour: knots} as forecast the day before, for yesterday and today."""
+    start = day_start(now.date() - timedelta(days=1))
+    try:
+        return {parse_ts(r['valid_time']): r['wind_speed']
+                for r in store.forecast_day_ahead(start, start + timedelta(hours=47))}
+    except Exception as e:
+        logger.warning('Day-ahead forecast unavailable: %s', e)
+        return {}
+
+
+def past_status(spot, t, seen, model):
+    """How a past hour rated: the port's real wind, with the buoy's swell inside the bay and the
+    forecast model's on the open coast, where the buoy can't see."""
+    swell = seen if spot['point'] == 'bay' else model
+    cond = {k: swell.get(k) for k in ('height', 'period', 'direction')}
+    cond |= {k: seen.get(k) for k in ('wind_speed', 'wind_direction')}
+    if not rules.is_light_hour(t) or cond['height'] is None or cond['wind_speed'] is None:
+        return None
+    return rules.evaluate(spot, cond, t)['status']
+
+
+def next_look(calls, today):
+    """The next day with potential, plus any maybe before the end of today."""
+    def on(date, status):
+        found = [(spot['name'], call) for spot, days in calls for d, call in days
+                 if d == date and call and call['status'] == status]
+        return ', '.join(f"{name} {call['when']}" + (f" ({call['reason'].lower()})" if status == 'maybe' else '')
+                         for name, call in found)
+
+    def line(d, status):
+        day = words.day(d, today)
+        return f"{words.STATUS[status]} {day if (d - today).days > 1 else day.lower()}: {on(d, status)}."
+
+    dates = [today + timedelta(days=n) for n in range(4)]
+    good = next((d for d in dates if on(d, 'cooking')), None)
+    maybe = next((d for d in dates if on(d, 'maybe')), None)
+    lines = []
+    if maybe and (not good or maybe == today < good):
+        lines.append(line(maybe, 'maybe'))
+    if good:
+        lines.append(line(good, 'cooking'))
+    return ' '.join(lines) or 'No beach is lining up for the next few days.'
+
+
+def if_wind_holds(graded, live):
+    """Beaches the forecast wind rules out over the next few hours, but the real wind wouldn't.
+    This is how a sea breeze that never arrives, or dies early, shows up."""
+    if words.wind(live['wind']['wind_speed'], live['wind']['wind_direction'])['level'] != 'clean':
+        return ''
     out = []
-    for h in range(24):
-        t = datetime(date.year, date.month, date.day, h, tzinfo=NZ_TZ)
-        fc, seen = forecast_by_hour.get(t), measured.get(t, {})
-        model = rules.forecast_conditions(fc, spot) if fc else {}
-        cond = dict(model) if t >= this_hour else {}
-        if spot['point'] != 'bay':
-            cond |= {k: model.get(k) for k in ('height', 'period', 'direction')}
-        elif seen.get('height') is not None:
-            cond |= {k: seen[k] for k in ('height', 'period', 'direction')}
-        if seen.get('wind_speed') is not None:
-            cond |= {k: seen[k] for k in ('wind_speed', 'wind_direction')}
-        rating = graded.get(t, {'status': None, 'reason': ''})
-        if (t < this_hour and rules.is_daylight(t) and cond.get('height') is not None
-                and cond.get('wind_speed') is not None):
-            r = rules.evaluate(spot, cond, t)
-            rating = {'status': r['status'], 'reason': words.reason(r['checks'])}
-        speed, deg, height = cond.get('wind_speed'), cond.get('wind_direction'), cond.get('height')
-        out.append({'hour': h, 'past': t < this_hour, **rating,
-                    'wind': speed, 'wind_dir': deg, 'wind_words': words.wind(speed, deg),
-                    'height': height, 'period': cond.get('period'),
-                    'swell_words': (words.swell_line(height, cond.get('period'), cond.get('direction'))
-                                    if height is not None else 'No wave reading')})
+    for spot in config.SPOTS:
+        soon = [h for h in graded[spot['id']] if h['t'] <= live['time'] + timedelta(hours=4)]
+        w = rules.best_window([{**h, **rules.evaluate(spot, {**h['cond'], **live['wind']}, h['t'])} for h in soon])
+        if w and w['status'] == 'cooking' and all(h['status'] != 'cooking' for h in soon):
+            out.append(f"{spot['name']} {words.hours(w['start'], w['end'])}")
+    return f"Worth a look if the wind stays like this: {', '.join(out)}." if out else ''
+
+
+def later_days(calls, today):
+    """One short line per day after tomorrow."""
+    out = []
+    for n in (2, 3):
+        date = today + timedelta(days=n)
+        good = [f"{call['label'].lower()} at {spot['name']} {call['when']}" for spot, days in calls
+                for d, call in days if d == date and call and call['status'] != 'no']
+        out.append({'day': words.day(date, today), 'text': ', '.join(good) or 'nothing lining up'})
     return out
 
 
@@ -457,40 +503,65 @@ def spot_timeline(spot, date, now, measured, forecast_by_hour, graded):
 def page_data():
     live = live_conditions()
     now = live['time']
-    today = now.date()
-    dates = [today + timedelta(days=n) for n in range(-1, 4)]
-    measured = measured_hours(live)
-    spots = []
+    this_hour, today = now.replace(minute=0, second=0, microsecond=0), now.date()
+    measured, ahead, expected = measured_hours(live), forecast_hours(now), day_ahead_wind(now)
+    points = {p: {r['valid_time']: r for r in current_forecast(p)} for p in config.FORECAST_POINTS}
+    coast_spot = next(s for s in config.SPOTS if s['point'] == 'coast')
+
+    spots, calls, graded, status_at = [], [], {}, {}
     for spot in config.SPOTS:
         hours, call = spot_hours(spot, live), spot_now(spot, live)
-        by_hour = {r['valid_time']: r for r in current_forecast(spot['point'])}
-        graded = {h['t']: {'status': h['status'], 'reason': words.reason(h['checks'])} for h in hours}
-        spots.append({
-            'id': spot['id'], 'name': spot['name'], 'watch': spot['watch'],
-            'place': config.FORECAST_POINTS[spot['point']]['label'], 'buoy_sees_it': spot['point'] == 'bay',
-            'now': {'status': call['status'], 'label': words.STATUS[call['status']], 'source': call['source'],
-                    'checks': [{k: c[k] for k in ('name', 'ok', 'need', 'detail')} for c in call['checks']]},
-            'days': [{'date': d.isoformat(), 'label': words.day(d, today),
-                      'call': spot_day([h for h in hours if h['t'].date() == d]),
-                      'hours': spot_timeline(spot, d, now, measured, by_hour, graded)} for d in dates],
-        })
+        graded[spot['id']] = hours
+        status_at[spot['id']] = {h['t']: h['status'] for h in hours}
+        calls.append((spot, [(today + timedelta(days=n), spot_day([h for h in hours if h['t'].date() ==
+                                                                  today + timedelta(days=n)])) for n in range(4)]))
+        spots.append({'id': spot['id'], 'name': spot['name'], 'watch': spot['watch'],
+                      'now': {'status': call['status'], 'label': words.STATUS[call['status']], 'source': call['source'],
+                              'checks': [{k: c[k] for k in ('name', 'ok', 'need', 'detail')} for c in call['checks']]}})
+
+    timeline = []
+    for n in range(72):   # yesterday, today and tomorrow
+        t = day_start(today + timedelta(days=n // 24 - 1)).replace(hour=n % 24)
+        seen, fc, sea = measured.get(t, {}), ahead.get(t, {}), points['coast'].get(t)
+        coast = rules.forecast_conditions(sea, coast_spot) if sea else {}
+        r = seen if t <= this_hour else fc
+        w = words.wind(r.get('wind_speed'), r.get('wind_direction'))
+        timeline.append({
+            't': t.isoformat(), 'past': t <= this_hour, 'wind': r.get('wind_speed'), 'wind_dir': r.get('wind_direction'),
+            'wind_level': w['level'], 'wind_text': w['text'], 'expected': expected.get(t) if t <= this_hour else None,
+            'height': r.get('height'), 'period': r.get('period'), 'coast': coast.get('height'),
+            'spots': {s['id']: past_status(s, t, seen, coast) if t < this_hour else status_at[s['id']].get(t)
+                      for s in config.SPOTS}})
+
     st = live['station'] or {}
     buoy = (live['buoys'].get(config.PRIMARY_BUOY) or [None])[-1]
-    tide = tides.state_at(now)
-    midnight = datetime.combine(dates[0], datetime.min.time(), NZ_TZ)
+    real_swell = buoy and any(is_swell_reading(r) for r in live['buoys'][config.PRIMARY_BUOY]
+                              if parse_ts(r['observed_at']) >= now - timedelta(minutes=90))
+    shift = story.change({t: r for t, r in measured.items() if t <= now}, expected, now, live['wind'])
+    on_now = [s['name'] for s in spots if s['now']['status'] == 'cooking'] if rules.is_daylight(now) else []
+    title = shift['title'] if shift else story.now_title(live['wind'], buoy and buoy['wave_height'], real_swell)
+    detail = shift['detail'] if shift else ''
+    if on_now:   # nothing matters more than a beach that's on right now
+        title, detail = f"Potential now at {' and '.join(on_now)}", f'{title}. {detail}'.strip()
+        ahead_line = ''
+    else:
+        ahead_line = ' '.join(x for x in (if_wind_holds(graded, live), next_look(calls, today)) if x)
+    start = day_start(today - timedelta(days=1))
     return jsonify({
-        'now': now.isoformat(), 'headline': headline(spots), 'spots': spots,
-        'wind': st and {'speed': st['clarke_speed'], 'gust': st['clarke_gust'], 'direction': st['clarke_direction'],
+        'now': now.isoformat(),
+        'title': title, 'detail': detail, 'next': ahead_line,
+        'days': story.days(measured, ahead, now), 'later': later_days(calls, today),
+        'hours': timeline, 'spots': spots,
+        'wind': st and {'speed': st['clarke_speed'], 'direction': st['clarke_direction'],
                         'from': rules.direction_word(st['clarke_direction']), 'observed_at': st['observed_at'],
                         **words.wind(st['clarke_speed'], st['clarke_direction'])},
         'waves': buoy and {'height': buoy['wave_height'], 'period': buoy['peak_period'],
-                           'direction': buoy['wave_direction'], 'from': rules.direction_word(buoy['wave_direction']),
-                           'size': words.size(buoy['wave_height']), 'observed_at': buoy['observed_at'],
-                           'push': words.push(buoy['peak_period']), 'swell': is_swell_reading(buoy)},
-        'tide': tide,
-        'tide_events': tides.events_between(midnight, midnight + timedelta(days=5)),
-        'tide_curve': tides.curve(midnight, midnight + timedelta(days=5), 30),
-        'daylight': config.DAYLIGHT, 'light_wind': config.LIGHT_WIND_KN,
+                           'from': rules.direction_word(buoy['wave_direction']), 'observed_at': buoy['observed_at'],
+                           'push': words.push(buoy['peak_period'])},
+        'tide': tides.state_at(now),
+        'tide_events': tides.events_between(start, start + timedelta(days=3)),
+        'tide_curve': tides.curve(start, start + timedelta(days=3), 30),
+        'sun': [[x.isoformat() for x in sun.times(today + timedelta(days=n))] for n in (-1, 0, 1)],
         'health': tracker_health(),
     })
 

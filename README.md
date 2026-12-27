@@ -4,9 +4,10 @@ Live: https://marinebuoytracker.onrender.com/ (Render, kept awake by Uptime Robo
 
 Reads the Port of Napier weather feed (`https://weatherapi.napierport.co.nz`, the JSON behind
 the port's weather-and-tide page) every 5 minutes: the wave buoy, the port wind station and
-the tide gauge. The page says in plain words which beach has potential and when, for three spots
-(Awatoto, Ocean Beach and Waimārama, Stingray Bay), then shows any day hour by hour from yesterday
-to three days ahead, with a live wind map. ntfy sends a phone alert when a spot has potential.
+the tide gauge. The page is one snapshot: what's changed, a run-through of yesterday, today and
+tomorrow in plain words, and the same three days drawn underneath (wind against what was forecast
+the day before, swell, tide, and when each of three spots has potential), plus a live wind map.
+ntfy sends a phone alert when a spot has potential.
 
 ## Files
 
@@ -15,6 +16,8 @@ to three days ahead, with a live wind map. ntfy sends a phone alert when a spot 
 | `config.py` | **All the numbers**: spot rules, forecast points, wind groups, poll interval, alerts |
 | `words.py` | **All the words** people read: Potential / Maybe / Not likely, sizes, wind, reasons |
 | `scraper.py` | Reads the port's JSON feed |
+| `story.py` | The run-through: turns hours of readings into sentences, and spots what's changed |
+| `sun.py` | Sunrise and sunset, so evenings count for as long as there's light |
 | `winds.py` | Reads the Tangoio buoy and Te Mata ridge wind for the map |
 | `rules.py` | Spot rules, how much swell reaches each beach, and the good windows |
 | `tides.py` | LINZ tide predictions from `data/linz_napier_YYYY.csv` |
@@ -42,6 +45,7 @@ Without the Supabase variables the app falls back to a local SQLite file, which 
 pip install -r requirements.txt
 python app.py        # http://localhost:5000
 python tests/test_swell.py
+python tests/test_story.py   # replays a real week, saved in tests/saved_hours.txt
 ```
 
 ## Each year
@@ -57,6 +61,8 @@ Add next year's LINZ tide table to `data/`:
 - The peak period flips between ground swell (e.g. 14 s) and the wind chop on top of it (3 s). Spot calls use the latest long-period reading from the last 90 minutes.
 - **Two forecast points.** Cape Kidnappers shelters the bay from the south, so Ocean Beach and Waimārama read their own point off the open coast. South swell is cut down for the angle it hits the beach (`faces` in `config.py`). That is simple geometry, not yet checked against real days.
 - The port buoy can't see that south swell either, so for the open coast the forecast is used whenever it shows more swell than the buoy.
+- **Calmer or windier than forecast** compares the port wind with the forecast made the day before (later forecasts correct themselves, so they can't be used). Over 20 to 27 Dec 2026 the port read about 2 knots above that forecast, so "calmer" needs a 3 knot gap and "windier" needs 8, two hours running.
+- "Worth a look if the wind stays like this" re-rates the next four hours with the real wind in place of the forecast wind. The port isn't the beach, so treat it as a nudge to check.
 - The Tangoio buoy's times are read as standard time (the council site doesn't use daylight saving) and it can run a couple of hours behind, so the page shows each station's age and drops anything over 6 hours old.
 - "Mean Direct" is the average direction across all the waves, so wind chop pulls it away from the swell direction.
 - The forecast gives mean period, and the buoy gives peak period. `FORECAST_PERIOD_FACTOR` (1.3) converts between them. Check it against the stored data after a few weeks.

@@ -47,10 +47,13 @@ FORECAST_PERIOD_FACTOR = 1.3
 # ── Wind groups ──
 OFFSHORE_WIND = (200, 340)   # SW through W to NW
 LIGHT_WIND_KN = 8            # at or below this, any direction counts as "light"
+BREEZE_KN = 12               # up to this, a sea breeze is "so-so" rather than "messy"
 MAX_OFFSHORE_KN = 20         # offshore but stronger than this is too blown out
 
-# Hours worth rating (local time, 24h).
-DAYLIGHT = (6, 20)
+# Hours are rated from first light to last light, worked out from the real sunrise and sunset.
+FIRST_LIGHT_MIN = 30         # minutes before sunrise
+LAST_LIGHT_MIN = 15          # minutes after sunset
+QUIET_BEFORE = 6             # no phone alerts before this hour, even if it's light
 
 # ── Spot rules ──
 # Each rule needs: swell (height, period, optional direction window),

@@ -36,7 +36,7 @@ def forecast_row(swell, secondary=(None, None, None), wind=(None, None)):
     (h, p, d), (h2, p2, d2) = swell, secondary
     return {'swell_height': h, 'swell_period': p, 'swell_direction': d,
             'secondary_swell_height': h2, 'secondary_swell_period': p2, 'secondary_swell_direction': d2,
-            'wind_speed': wind[0], 'wind_direction': wind[1]}
+            'wave_height': h, 'wind_speed': wind[0], 'wind_direction': wind[1]}
 
 
 def conditions(sw, wind_speed, wind_dir):
@@ -121,24 +121,34 @@ def test_south_swell_is_cut_down_at_ocean_beach_but_easterly_is_not():
     assert rules.forecast_swell(forecast_row((1.0, 9, 177)), AWATOTO)['height'] == 1.0
 
 
-def test_quiet_days_still_say_something_in_every_cell():
+def test_quiet_days_say_so():
     page = page_with((0.2, 5, 90))
-    assert page['headline']['status'] == 'no' and page['headline']['date'] is None
-    for s in page['spots']:
-        assert len(s['days']) == 5 and all(len(d['hours']) == 24 for d in s['days'])
-        for d in s['days'][2:]:
-            assert d['call']['label'] == 'Not likely' and d['call']['reason'] == 'Too small'
+    assert page['next'] == 'No beach is lining up for the next few days.'
+    assert [d['text'] for d in page['later']] == ['nothing lining up'] * 2
+    assert len(page['hours']) == 72 and page['days']['tomorrow']
 
 
 def test_good_day_is_called_potential_with_hours():
     page = page_with((1.4, 10, 95))
-    assert page['headline']['text'].startswith('Potential at ')
-    tomorrow = next(s for s in page['spots'] if s['id'] == 'waimarama')['days'][2]['call']
-    assert (tomorrow['label'], tomorrow['when'], tomorrow['reason']) == ('Potential', '6am–8pm', '')
+    tomorrow = [h['spots']['waimarama'] for h in page['hours'][48:]]
+    light = [n for n, s in enumerate(tomorrow) if s]
+    assert all(tomorrow[n] == 'cooking' for n in light)
+    assert 'potential at Ocean Beach and Waimārama' in page['later'][0]['text']
+
+
+def test_page_survives_with_nothing_live():
+    page = page_with((1.4, 10, 95))     # the test database is empty: no buoy, no wind station
+    assert not page['wind'] and not page['waves']
+    assert page['title'] == 'No live readings right now'
+    assert page['days']['yesterday'] == '' and page['days']['tomorrow']
+    app.forecasts.update(rows={}, tried=time.monotonic())    # and now no forecast either
+    page = app.app.test_client().get('/api/page').get_json()
+    assert page['days']['tomorrow'] == '' and len(page['hours']) == 72
 
 
 def test_nobody_ever_reads_the_word_cooking():
     page = page_with((1.4, 10, 95))
+    del page['hours']                            # the drawing data keeps its internal codes
     text = json.dumps(page).replace('"status": "cooking"', '')
     assert 'cooking' not in text.lower()
     sent = []

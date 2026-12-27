@@ -9,6 +9,7 @@ import math
 from datetime import timedelta
 
 import config
+import sun
 import tides
 
 COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
@@ -134,6 +135,15 @@ def forecast_swell(r, spot=None):
             'direction': big[2]}
 
 
+def ground_swell_period(r):
+    """What the buoy would call the peak period if there's any real swell in a forecast hour, else
+    None. The buoy picks out even a small long-period swell from under bigger chop."""
+    periods = [r[f'{k}_period'] * config.FORECAST_PERIOD_FACTOR for k in ('swell', 'secondary_swell')
+               if (r.get(f'{k}_height') or 0) >= 0.15 and r.get(f'{k}_period')
+               and in_range(r.get(f'{k}_direction'), *config.SWELL_WINDOW)]
+    return max((round(p, 1) for p in periods if p >= config.SWELL_MIN_PERIOD), default=None)
+
+
 def is_real_swell(sw):
     """Does this forecast swell count as real, surfable swell?"""
     return bool(sw and sw['height'] >= config.REAL_SWELL_MIN_HEIGHT
@@ -147,7 +157,14 @@ def forecast_conditions(r, spot=None):
 
 
 def is_daylight(t):
-    return config.DAYLIGHT[0] <= t.hour < config.DAYLIGHT[1]
+    rise, down = sun.times(t.date())
+    return (rise - timedelta(minutes=config.FIRST_LIGHT_MIN) <= t
+            <= down + timedelta(minutes=config.LAST_LIGHT_MIN))
+
+
+def is_light_hour(t):
+    """Is at least the middle of the hour starting at t light enough to surf?"""
+    return is_daylight(t + timedelta(minutes=30))
 
 
 def windows(hours):

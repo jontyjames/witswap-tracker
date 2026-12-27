@@ -9,12 +9,14 @@ import logging
 import threading
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 logger = logging.getLogger(__name__)
+NZ_TZ = ZoneInfo('Pacific/Auckland')
 
 STATION_FIELDS = ['spur_speed', 'spur_direction', 'spur_gust',
                   'clarke_speed', 'clarke_direction', 'clarke_gust',
@@ -31,7 +33,22 @@ def _iso(dt):
     return dt.astimezone(timezone.utc).isoformat()
 
 
-class SupabaseStore:
+class ForecastReads:
+    """Which saved forecast to read. Each hour is saved once per day it was forecast on."""
+
+    def forecast_between(self, start, end):
+        """The newest forecast for each hour."""
+        return _latest_issue(self._forecast_rows(start, end))
+
+    def forecast_day_ahead(self, start, end):
+        """What was forecast for each hour the day before it happened. Newer rows are no good for
+        comparing with what really happened, because the forecast keeps correcting itself."""
+        return _latest_issue([r for r in self._forecast_rows(start, end) if r['issued_on'] <
+                              datetime.fromisoformat(r['valid_time'].replace('Z', '+00:00'))
+                              .astimezone(NZ_TZ).date().isoformat()])
+
+
+class SupabaseStore(ForecastReads):
     name = 'supabase'
 
     def __init__(self, url, key):
@@ -84,11 +101,10 @@ class SupabaseStore:
     def save_forecast(self, rows):
         self._post('forecast_hourly', rows, 'valid_time,issued_on', merge=True)
 
-    def forecast_between(self, start, end):
-        rows = self._get('forecast_hourly', {
+    def _forecast_rows(self, start, end):
+        return self._get('forecast_hourly', {
             'and': f'(valid_time.gte.{_iso(start)},valid_time.lte.{_iso(end)})',
             'order': 'valid_time.asc,issued_on.desc'})
-        return _latest_issue(rows)
 
     def get_spot_state(self, spot):
         rows = self._get('spot_state', {'spot': f'eq.{spot}'})
@@ -102,7 +118,7 @@ class SupabaseStore:
         pass  # keep everything in Supabase; it's tiny
 
 
-class SQLiteStore:
+class SQLiteStore(ForecastReads):
     name = 'sqlite'
 
     def __init__(self, path):
@@ -174,10 +190,9 @@ class SQLiteStore:
         for r in rows:
             self._insert('forecast_hourly', r, replace=True)
 
-    def forecast_between(self, start, end):
-        rows = self._select('select * from forecast_hourly where valid_time>=? and valid_time<=? '
+    def _forecast_rows(self, start, end):
+        return self._select('select * from forecast_hourly where valid_time>=? and valid_time<=? '
                             'order by valid_time, issued_on desc', (_iso(start), _iso(end)))
-        return _latest_issue(rows)
 
     def get_spot_state(self, spot):
         rows = self._select('select * from spot_state where spot=?', (spot,))

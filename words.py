@@ -25,18 +25,15 @@ def push(p):
 
 
 def wind(speed, deg):
-    """{'clean': good for surfing?, 'short', 'text'}. Same limits as the spot rules."""
+    """{'level': 'clean', 'soso' or 'messy', 'text'}. Clean uses the same limits as the spot rules."""
     if speed is None:
-        return {'clean': None, 'short': 'No data', 'text': 'no wind reading'}
+        return {'level': None, 'text': 'no wind reading'}
     clean, _ = rules.wind_ok(speed, deg)
     offshore = rules.in_range(deg, *config.OFFSHORE_WIND)
     side = 'off the land' if offshore else 'off the sea' if rules.in_range(deg, 20, 160) else 'across the beach'
-    if speed <= config.LIGHT_WIND_KN:
-        return {'clean': clean, 'short': 'Light', 'text': f'light wind {side}'}
-    if offshore:
-        return {'clean': clean, 'short': 'Offshore' if clean else 'Too windy',
-                'text': f'wind {side}' if clean else f'strong wind {side}'}
-    return {'clean': clean, 'short': 'Onshore' if side == 'off the sea' else 'Cross-shore', 'text': f'wind {side}'}
+    level = 'clean' if clean else 'soso' if speed <= config.BREEZE_KN else 'messy'
+    strength = 'light ' if speed <= config.LIGHT_WIND_KN else 'strong ' if offshore and not clean else ''
+    return {'level': level, 'text': f'{strength}wind {side}'}
 
 
 def swell_line(h, p, deg):
