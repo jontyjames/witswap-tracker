@@ -56,7 +56,8 @@ def buzzes(steps, swell=(0.7, 11, 95), start=10, end=21, **patches):
 
     store, sent = Readings(wind, swell), []
     fc = {'swell_height': swell[0], 'swell_period': swell[1] / config.FORECAST_PERIOD_FACTOR, 'swell_direction': swell[2]}
-    with mock.patch.multiple(app, store=store, now_nz=lambda: store.now, forecast_now=lambda t, point='bay': fc, **patches), \
+    with mock.patch.multiple(app, store=store, now_nz=lambda: store.now, forecast_now=lambda t, point='bay': fc,
+                             **{'current_forecast': lambda point='bay': [fc], **patches}), \
             mock.patch.object(app.alerts, 'send', lambda title, message, **k: sent.append(
                 (store.now.strftime('%H:%M'), title, message)) or True):
         store.now = datetime(2026, 12, 28, int(start), int(start % 1 * 60), tzinfo=app.NZ_TZ)
@@ -132,6 +133,12 @@ def test_a_fault_in_the_wind_check_does_not_stop_the_beach_alerts():
     with mock.patch.object(app.logger, 'warning') as logged:
         assert titles(buzzes([(0, 14, 90), (17, 4, 90)], check_wind=broken)) == [OCEAN]
     assert logged.called
+
+
+def test_no_forecast_means_no_new_call_on_the_open_coast():
+    """Its last call stays put until the forecast is back, instead of dropping to 'not likely'."""
+    sent = buzzes([(0, 4, 90)], start=10, end=11, current_forecast=lambda point='bay': [])
+    assert sent == []
 
 
 if __name__ == '__main__':

@@ -35,7 +35,7 @@ with open(os.path.join(app.root_path, 'data', 'coast.json')) as f:
     COAST = json.load(f)   # [lon, lat] points, simplified from OpenStreetMap
 
 status = {'last_success': None, 'last_attempt': None, 'consecutive_errors': 0,
-          'total_fetches': 0, 'total_errors': 0, 'last_forecast': None,
+          'total_fetches': 0, 'total_errors': 0, 'last_forecast': None, 'forecast_error': None,
           'pid': os.getpid(), 'started': datetime.now(ZoneInfo('Pacific/Auckland')).isoformat()}
 poll_lock = threading.Lock()   # one poll at a time in this process
 last_kick = [float('-inf')]   # when a web request last checked for stale data
@@ -170,20 +170,26 @@ def catch_up_if_stale():
         logger.warning('Catch-up check failed: %s', e)
 
 
-def refresh_forecast():
-    if not forecast_lock.acquire(blocking=False):
-        return  # already refreshing in this process
+def refresh_forecast(wait=False):
+    """Fetch the forecast. If another request is already doing that, leave it to it, or wait for it."""
+    asked = time.monotonic()
+    if not forecast_lock.acquire(timeout=45 if wait else 0):
+        return
     try:
-        forecasts['tried'] = time.monotonic()
+        if forecasts['tried'] > asked:
+            return  # the one we waited for has just done it
         rows = forecast.fetch()
         forecasts['rows'] = rows
-        status['last_forecast'] = now_nz().isoformat()
+        status.update(last_forecast=now_nz().isoformat(), forecast_error=None)
         issued = now_nz().date().isoformat()
         store.save_forecast([{**r, 'valid_time': iso_utc(r['valid_time']), 'issued_on': issued}
                              for r in rows['bay']])
     except Exception as e:
         logger.warning('Forecast refresh failed: %s', e)
+        code = getattr(getattr(e, 'response', None), 'status_code', None)
+        status['forecast_error'] = f'{type(e).__name__} {code or ""}'.strip()
     finally:
+        forecasts['tried'] = time.monotonic()
         forecast_lock.release()
 
 
@@ -302,14 +308,15 @@ def spot_swell(spot, live):
 def current_forecast(point='bay'):
     """Hourly forecast rows for a point. Refreshes itself when over an hour old: in the
     background if it's only just old, but the page waits for the first one of the day rather
-    than showing last night's. Falls back to the saved forecast."""
+    than showing last night's. If it can't be reached, the bay falls back to the saved forecast. Only
+    the bay is saved, so the open coast gets nothing rather than the bay's much smaller swell."""
     age = time.monotonic() - forecasts['tried']
-    if age > (3900 if forecasts['rows'] else 300):
-        if forecasts['rows'] and age < 7200:
+    if forecasts['rows'] and age < 7200:
+        if age > 3900:
             threading.Thread(target=refresh_forecast, daemon=True).start()
-        else:
-            refresh_forecast()
-    if not forecasts['rows']:
+    elif age > 60:
+        refresh_forecast(wait=True)
+    if not forecasts['rows'] and point == 'bay':
         t = now_nz()
         try:
             rows = store.forecast_between(t - timedelta(hours=2), t + timedelta(hours=config.FORECAST_HOURS))
@@ -391,6 +398,8 @@ def check_alerts():
     t = live['time']
     calls = []
     for spot in config.SPOTS:
+        if not current_forecast(spot['point']):
+            continue   # can't judge this beach until the forecast is back, so leave its last call alone
         now, prev = spot_now(spot, live), store.get_spot_state(spot['id']) or {}
         calls.append({'spot': spot, 'now': now, 'last_alert': prev.get('last_alert_at'),
                       'since': prev['since'] if prev.get('status') == now['status'] else iso_utc(t)})
@@ -590,11 +599,14 @@ def page_data():
         title, detail = f"Potential now at {' and '.join(on_now)}", f'{title}. {detail}'.strip()
         if all(name in holds for name in on_now):   # the longer hours, not the same beach twice
             coming = ''
+    if not points['coast']:   # say so, rather than "nothing is lining up"
+        coming = "Can't load the Ocean Beach forecast right now. Trying again in a minute."
     start = day_start(today - timedelta(days=1))
     return jsonify({
+        'forecast_ok': bool(points['coast']),
         'now': now.isoformat(),
         'title': title, 'detail': detail, 'next': f'{holds} {coming}'.strip(),
-        'days': story.days(measured, ahead, now), 'later': later_days(calls, today),
+        'days': story.days(measured, ahead, now), 'later': later_days(calls, today) if points['coast'] else [],
         'hours': timeline, 'spots': spots,
         'wind': st and {'speed': st['clarke_speed'], 'direction': st['clarke_direction'],
                         'from': rules.direction_word(st['clarke_direction']), 'observed_at': st['observed_at'],

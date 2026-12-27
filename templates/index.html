@@ -360,7 +360,7 @@ async function load() {
   }
   D.loaded = Date.now();
   drawTop(); drawPlot(); drawMore(); drawMap();
-  timer = setTimeout(load, 3e5);
+  timer = setTimeout(load, D.forecast_ok ? 3e5 : 65e3);
 }
 const plot = $('plot'), hourFrom = e => { const r = plot.getBoundingClientRect(); return Math.max(0, Math.min(71, Math.floor((e.clientX - r.left) / r.width * 72))); };
 for (const ev of ['pointerdown', 'pointermove']) plot.addEventListener(ev, e => { if (D) { const h = hourFrom(e); if (h !== hour) point(h); } });

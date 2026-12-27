@@ -4,7 +4,9 @@ import os
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -15,6 +17,7 @@ os.environ['SQLITE_PATH'] = os.path.join(tempfile.mkdtemp(), 'test.db')
 import app    # noqa: E402
 import config  # noqa: E402
 import rules  # noqa: E402
+import storage  # noqa: E402
 import winds  # noqa: E402
 
 NZ = ZoneInfo('Pacific/Auckland')
@@ -202,6 +205,41 @@ def test_first_look_after_a_quiet_night_waits_for_the_new_forecast():
     app.forecasts['tried'] = time.monotonic() - 6 * 3600
     app.forecast.fetch = down
     assert app.current_forecast('coast')[0]['swell_height'] == 1.7   # keeps the last one it had
+
+
+def test_a_failed_forecast_never_passes_bay_swell_off_as_ocean_beach():
+    now, fetches = app.now_nz(), []
+    store = storage.SQLiteStore(os.path.join(tempfile.mkdtemp(), 't.db'))
+    store.save_forecast([{'valid_time': app.iso_utc(now + timedelta(hours=n)), 'issued_on': now.date().isoformat(),
+                          **forecast_row((0.3, 9, 90), wind=(5, 280))} for n in range(30)])
+
+    def down():
+        fetches.append(1)
+        raise OSError('forecast site is down')
+    app.catch_up = lambda: None   # no network in tests
+    app.forecast.fetch = down
+    app.forecasts.update(rows={}, tried=float('-inf'))
+    with mock.patch.object(app, 'store', store):
+        assert app.current_forecast('bay') and app.current_forecast('coast') == [] and len(fetches) == 1
+        page = app.app.test_client().get('/api/page').get_json()
+    assert "Can't load the Ocean Beach forecast" in page['next'] and 'No beach' not in page['next']
+    assert page['forecast_ok'] is False and page['later'] == []
+    assert app.status['forecast_error'] == 'OSError'
+
+
+def test_two_people_opening_the_page_share_one_forecast_fetch():
+    row, fetches = {'valid_time': app.now_nz(), **forecast_row((1.0, 9, 95), wind=(5, 280))}, []
+
+    def slow():
+        fetches.append(1)
+        time.sleep(0.3)
+        return {'bay': [row], 'coast': [row]}
+    app.forecast.fetch = slow
+    app.forecasts.update(rows={}, tried=float('-inf'))
+    with ThreadPoolExecutor(3) as pool:
+        got = list(pool.map(app.current_forecast, ['coast'] * 3))
+    assert [len(rows) for rows in got] == [1, 1, 1] and len(fetches) == 1
+    assert app.status['forecast_error'] is None
 
 
 def test_wind_station_pages_are_read():
