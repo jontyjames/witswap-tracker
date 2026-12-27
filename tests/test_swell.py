@@ -147,6 +147,35 @@ def test_nobody_ever_reads_the_word_cooking():
     assert all('cooking' not in s.lower() for s in sent)
 
 
+def test_a_near_miss_never_reads_like_a_pass():
+    checks = {c['name']: c for c in rules.evaluate(AWATOTO, conditions(
+        {'height': 0.76, 'period': 11.6, 'direction': 90}, 5, 280), T)['checks']}
+    assert not checks['Swell']['ok'] and checks['Swell']['detail'] == 'just under 0.8 m'
+    assert not checks['Period']['ok'] and checks['Period']['detail'] == 'just under 12 seconds'
+
+
+def test_a_process_split_off_mid_job_can_still_fetch():
+    app.poll_lock.acquire()
+    app.forecast_lock.acquire()
+    app.reset_after_fork()
+    assert not app.poll_lock.locked() and not app.forecast_lock.locked()
+    row = {'valid_time': app.now_nz(), **forecast_row((1.0, 9, 95), wind=(5, 280))}
+    app.forecast.fetch = lambda: {'bay': [row], 'coast': [row]}
+    assert len(app.current_forecast('coast')) == 1 and app.status['last_forecast']
+
+
+def test_forecast_over_an_hour_old_is_replaced():
+    old = {'valid_time': app.now_nz(), **forecast_row((0.3, 5, 90), wind=(5, 280))}
+    new = {**old, 'swell_height': 1.7}
+    app.forecasts.update(rows={'bay': [old], 'coast': [old]}, tried=time.monotonic() - 4000)
+    app.forecast.fetch = lambda: {'bay': [new], 'coast': [new]}
+    app.current_forecast('coast')   # hands back the old one and starts the refresh
+    deadline = time.monotonic() + 5
+    while app.current_forecast('coast')[0]['swell_height'] != 1.7 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert app.current_forecast('coast')[0]['swell_height'] == 1.7
+
+
 def test_wind_station_pages_are_read():
     tangoio = winds.parse_tangoio('<td>Avg Wind Speed</td><td>10.2 knots</td><td>27-12-26 18:55:25</td>'
                                   '<td>Avg Wind Direction</td><td>46.1 deg True</td><td>27-12-26 18:55:25</td>')

@@ -128,6 +128,20 @@ def check_feed():
         store.set_spot_state('_feed', 'ok', iso_utc(now_nz()), None)
 
 
+def reset_after_fork():
+    """On Render the server loads this file, starts the jobs below, then splits off the process
+    that answers the page. If a job is running at that moment, the new process gets a copy of its
+    lock that nothing will ever release, so it starts with fresh locks and fetches for itself."""
+    global poll_lock, forecast_lock
+    poll_lock, forecast_lock = threading.Lock(), threading.Lock()
+    forecasts.update(rows={}, tried=float('-inf'))
+    status['last_forecast'] = None
+
+
+if hasattr(os, 'register_at_fork'):   # not on Windows
+    os.register_at_fork(after_in_child=reset_after_fork)
+
+
 def catch_up():
     poll()
     current_forecast()  # refreshes itself if it's old

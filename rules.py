@@ -56,13 +56,15 @@ def evaluate(spot, c, when):
     near_miss |= (not ok and h is not None and h >= spot['min_height'] * 0.85)
     checks.append({'name': 'Swell', 'ok': ok,
                    'need': f"Swell of {spot['min_height']:g} m or more",
-                   'detail': f'{h:.1f} m' if h is not None else 'no data'})
+                   'detail': 'no data' if h is None else f"just under {spot['min_height']:g} m"
+                   if not ok and round(h, 1) >= spot['min_height'] else f'{h:.1f} m'})
 
     ok = p is not None and p >= spot['min_period']
     near_miss |= (not ok and p is not None and p >= spot['min_period'] - 1)
     checks.append({'name': 'Period', 'ok': ok,
                    'need': f"Waves {spot['min_period']:g} seconds apart or more",
-                   'detail': f'{p:.0f} seconds' if p is not None else 'just chop'})
+                   'detail': 'just chop' if p is None else f"just under {spot['min_period']:g} seconds"
+                   if not ok and round(p) >= spot['min_period'] else f'{p:.0f} seconds'})
 
     if spot.get('swell_dir'):
         lo, hi = spot['swell_dir']
