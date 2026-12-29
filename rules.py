@@ -97,7 +97,7 @@ def evaluate(spot, c, when):
     if spot.get('wind'):
         ok, detail = wind_ok(c.get('wind_speed'), c.get('wind_direction'))
         checks.append({'name': 'Wind', 'ok': ok, 'detail': detail,
-                       'need': f'Wind {config.LIGHT_WIND_KN} knots or less, or offshore (southwest round to northwest)',
+                       'need': f'Wind {config.LIGHT_WIND_KN} knots or less, or up to {config.MAX_OFFSHORE_KN} from southwest round to northwest',
                        'short': 'Too windy' if in_range(c.get('wind_direction'), *config.OFFSHORE_WIND) else 'Onshore'})
 
     tide_rule = spot.get('tide')
