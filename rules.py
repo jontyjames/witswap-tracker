@@ -51,14 +51,16 @@ def evaluate(spot, c, when):
     """c: height, period, direction, wind_speed, wind_direction. when: aware datetime.
     Each check: name, ok, detail (numbers), need (plain English), short (why not, if special)."""
     checks, near_miss = [], False
-    h, p = c.get('height'), c.get('period')
+    on_beach = 'min_surf' in spot     # judged by the size it stands up to, not the size out at the buoy
+    h, p = c.get('surf' if on_beach else 'height'), c.get('period')
+    least = spot['min_surf' if on_beach else 'min_height']
 
-    ok = h is not None and h >= spot['min_height']
-    near_miss |= (not ok and h is not None and h >= spot['min_height'] * 0.85)
+    ok = h is not None and h >= least
+    near_miss |= (not ok and h is not None and h >= least * 0.85)
     checks.append({'name': 'Swell', 'ok': ok,
-                   'need': f"Swell of {spot['min_height']:g} m or more",
-                   'detail': 'no data' if h is None else f"just under {spot['min_height']:g} m"
-                   if not ok and round(h, 1) >= spot['min_height'] else f'{h:.1f} m'})
+                   'need': f'Waves that stand up to {least:g} m or more' if on_beach else f'Swell of {least:g} m or more',
+                   'detail': 'no data' if h is None else f'just under {least:g} m'
+                   if not ok and round(h, 1) >= least else f"{'about ' if on_beach else ''}{h:.1f} m"})
 
     ok = p is not None and p >= spot['min_period']
     near_miss |= (not ok and p is not None and p >= spot['min_period'] - 1)
@@ -106,6 +108,14 @@ def evaluate(spot, c, when):
     return {'status': status, 'checks': checks}
 
 
+def surf_height(trains):
+    """Roughly how tall waves stand up as they break, in metres, from the (height, seconds apart) of each
+    swell out at sea. The longer the gap, the more water each wave carries, so 0.4 m at 14 seconds makes
+    a bigger wave on the beach than 0.4 m at 8. From Komar and Gaughan (1972), adding up the swells' power."""
+    power = sum(h * h * p for h, p in trains if h and p)
+    return round(0.39 * 9.81 ** 0.2 * power ** 0.4, 2)
+
+
 def exposure(spot, direction):
     """How much of a swell's height reaches the beach, 0 to 1. The energy landing on a beach falls
     with the cosine of the angle it arrives at, and height goes with the square root of energy."""
@@ -118,9 +128,10 @@ def forecast_swell(r, spot=None):
     """The swell in a forecast row, ignoring wind chop and anything outside the Hawke's Bay window.
 
     Open-Meteo splits the sea into a primary swell, a secondary swell and wind waves.
-    Returns {'height', 'period', 'direction'}: the combined height of the swell trains
-    inside the window, with period (as an estimated peak) and direction from the biggest.
-    With a spot, each train is first cut down to what reaches that beach.
+    Returns {'height', 'period', 'direction', 'surf'}: the combined height of the swell trains
+    inside the window, with period (as an estimated peak) and direction from the strongest,
+    and the size they stand up to on the beach. With a spot, each train is first cut down to
+    what reaches that beach.
     """
     trains = [(r.get(f'{k}_height'), r.get(f'{k}_period'), r.get(f'{k}_direction'))
               for k in ('swell', 'secondary_swell')]
@@ -128,11 +139,12 @@ def forecast_swell(r, spot=None):
               if t[0] and in_range(t[2], *config.SWELL_WINDOW)]
     trains = [t for t in trains if t[0] > 0]
     if not trains:
-        return {'height': 0.0, 'period': None, 'direction': None}
-    big = max(trains, key=lambda t: t[0])
+        return {'height': 0.0, 'period': None, 'direction': None, 'surf': 0.0}
+    big = max(trains, key=lambda t: t[0] ** 2 * (t[1] or 0))   # the one carrying the most power
     return {'height': round(sum(t[0] ** 2 for t in trains) ** 0.5, 2),
             'period': round(big[1] * config.FORECAST_PERIOD_FACTOR, 1) if big[1] else None,
-            'direction': big[2]}
+            'direction': big[2],
+            'surf': surf_height([(t[0], (t[1] or 0) * config.FORECAST_PERIOD_FACTOR) for t in trains])}
 
 
 def ground_swell_period(r):

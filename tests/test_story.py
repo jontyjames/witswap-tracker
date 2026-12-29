@@ -116,7 +116,7 @@ def wind_holds(now_wind, forecast_wind, swell=(1.4, 13, 95)):
         graded[spot['id']] = []
         for n in range(4):
             t = now.replace(minute=0) + timedelta(hours=n)
-            cond = {**dict(zip(('height', 'period', 'direction'), swell)),
+            cond = {**dict(zip(('height', 'period', 'direction'), swell)), 'surf': rules.surf_height([swell[:2]]),
                     **(live['wind'] if n == 0 else dict(zip(('wind_speed', 'wind_direction'), forecast_wind)))}
             graded[spot['id']].append({'t': t, 'cond': cond, **rules.evaluate(spot, cond, t)})
     return graded, live

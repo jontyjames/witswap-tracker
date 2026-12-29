@@ -115,6 +115,11 @@ def can_buzz(t):
     return rules.is_daylight(t) and t.hour >= config.QUIET_BEFORE
 
 
+def time_to_surf(t):
+    """A fair hour to buzz, with enough light left to get there."""
+    return can_buzz(t) and rules.is_daylight(t + timedelta(minutes=config.ALERT_LIGHT_MIN))
+
+
 def check_feed():
     """Phone alert when no new data has arrived for FEED_ALERT_MINUTES, and again when it's back."""
     h = tracker_health()
@@ -229,7 +234,7 @@ def _fmt(v, unit, n):
     return f'{v:.{n}f} {unit}' if v is not None else f'? {unit}'
 
 
-def pick_swell(rows_by_buoy, fc_swell, t):
+def pick_swell(rows_by_buoy, fc_swell, t, spot=None):
     """Decide what swell the spot calls should use.
 
     The buoy gives three numbers that don't describe one wave train: height is everything
@@ -252,12 +257,12 @@ def pick_swell(rows_by_buoy, fc_swell, t):
         long_p = [r for r in recent if (r.get('peak_period') or 0) >= config.SWELL_MIN_PERIOD]
         if clean:
             r = clean[-1]
-            cand = {'kind': 'buoy', 'height': r['wave_height'], 'period': r['peak_period'],
-                    'direction': r['wave_direction']}
+            cand = {'kind': 'buoy', 'height': r['wave_height'], 'period': r['peak_period'], 'direction': r['wave_direction'],
+                    'surf': rules.surf_height([((r['wave_height'] or 0) * rules.exposure(spot, r['wave_direction']), r['peak_period'])])}
         elif long_p and real:
             r = long_p[-1]
             cand = {'kind': 'chop-skewed', 'height': fc_swell['height'], 'period': r['peak_period'],
-                    'direction': fc_swell['direction'], 'buoy_direction': r['wave_direction']}
+                    'direction': fc_swell['direction'], 'surf': fc_swell['surf'], 'buoy_direction': r['wave_direction']}
         else:
             continue
         cand['buoy_id'] = bid
@@ -313,11 +318,11 @@ def spot_swell(spot, live):
     """The swell to judge a spot by right now: the buoy where it can be trusted, else the forecast."""
     fc = forecast_now(live['time'], spot['point'])
     fc_swell = rules.forecast_swell(fc, spot) if fc else None
-    sw = pick_swell(live['buoys'], fc_swell, live['time'])
+    sw = pick_swell(live['buoys'], fc_swell, live['time'], spot)
     # The port buoy sits inside the bay, sheltered from the south by the Cape. On the open
     # coast, believe the forecast when it shows more swell than the buoy can see.
     if (spot['point'] != 'bay' and sw and sw['kind'] == 'buoy' and rules.is_real_swell(fc_swell)
-            and fc_swell['height'] > (sw['height'] or 0)):
+            and fc_swell['surf'] > sw['surf']):
         sw = {'kind': 'forecast', 'buoy_id': None, 'sheltered': True, **fc_swell}
     return sw
 
@@ -338,7 +343,7 @@ def current_forecast(point='bay'):
 def spot_now(spot, live):
     """The live call for one spot: {'t', 'status', 'cond', 'checks', 'source'}"""
     sw = spot_swell(spot, live) or {}
-    cond = {k: sw.get(k) for k in ('height', 'period', 'direction')} | live['wind']
+    cond = {k: sw.get(k) for k in ('height', 'period', 'direction', 'surf')} | live['wind']
     return {'t': live['time'].replace(minute=0, second=0, microsecond=0), 'cond': cond,
             **rules.evaluate(spot, cond, live['time']), 'source': describe_swell(sw)}
 
@@ -362,7 +367,8 @@ def spot_day(hours):
     w = rules.best_window(hours)
     if w:
         return {'status': w['status'], 'label': words.STATUS[w['status']], 'when': words.hours(w['start'], w['end']),
-                'start': w['start'].isoformat(), 'reason': words.reason(w['checks']),
+                'start': w['start'].isoformat(), 'long': w['end'] - w['start'] >= timedelta(hours=config.DIGEST_MIN_HOURS),
+                'reason': words.reason(w['checks']),
                 'summary': words.conditions_line(w['cond'])}
     near = max(hours, key=lambda h: (sum(c['ok'] for c in h['checks']), h['cond']['height'] or 0))
     return {'status': 'no', 'label': words.STATUS['no'], 'when': None, 'start': near['t'].isoformat(),
@@ -392,8 +398,7 @@ def check_wind(live, calls):
     cooled = not last_alert or (parse_ts(last_alert) < parse_ts(since) and t - parse_ts(last_alert)
                                 >= timedelta(hours=config.WIND_ALERT_COOLDOWN_HOURS))
     named = set()
-    if (status == 'cleaner' and worth and settled and cooled and can_buzz(t)
-            and rules.is_daylight(t + timedelta(minutes=config.WIND_ALERT_LIGHT_MIN))):
+    if status == 'cleaner' and worth and settled and cooled and time_to_surf(t):
         lines = [f"{shift['detail']} That's at the port."] + [words.beach_line(c['spot'], c['now']) for c in worth]
         if alerts.send(shift['title'], '\n'.join(lines), priority='high', tags='dash,ocean'):
             last_alert = iso_utc(t)
@@ -423,9 +428,10 @@ def check_alerts():
             last_alert = iso_utc(t)   # the wind alert has just said so, don't buzz twice
         elif now['status'] == 'cooking':
             settled = (t - parse_ts(c['since'])) >= timedelta(minutes=config.POLL_MINUTES * 1.5)
+            told = last_alert and parse_ts(last_alert) >= parse_ts(c['since'])   # still the same good spell
             cooled = not last_alert or (t - parse_ts(last_alert)) >= timedelta(
-                hours=config.ALERT_COOLDOWN_HOURS)
-            if settled and cooled and can_buzz(t):
+                hours=config.ALERT_REPEAT_HOURS if told else config.ALERT_COOLDOWN_HOURS)
+            if settled and cooled and time_to_surf(t):
                 if alerts.send(f"Potential at {spot['name']}", f"{words.conditions_line(now['cond'])}. {spot['watch']}",
                                priority='high', tags='ocean,surfer'):
                     last_alert = iso_utc(t)
@@ -434,13 +440,18 @@ def check_alerts():
 
 def morning_digest():
     live = live_conditions()
-    lines = []
+    lines, on_now = [], []
     for spot in config.SPOTS:
         day = spot_day([h for h in spot_hours(spot, live) if h['t'].date() == live['time'].date()])
-        if day and day['status'] == 'cooking':
+        if day and day['status'] == 'cooking' and day['long']:
             lines.append(f"{spot['name']}, {day['when']}: {day['summary']}")
-    if lines:
-        alerts.send('Surf potential today', '\n'.join(lines), tags='sunrise,ocean')
+            if spot_now(spot, live)['status'] == 'cooking':
+                on_now.append(spot['id'])
+    if lines and alerts.send('Surf potential today', '\n'.join(lines), tags='sunrise,ocean'):
+        for spot_id in on_now:   # that was this beach's message, so its own alert stays quiet
+            prev = store.get_spot_state(spot_id) or {}
+            if prev.get('status') == 'cooking':
+                store.set_spot_state(spot_id, 'cooking', prev['since'], iso_utc(live['time']))
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────
@@ -502,7 +513,7 @@ def past_status(spot, t, seen, model):
     """How a past hour rated: the port's real wind, with the buoy's swell inside the bay and the
     forecast model's on the open coast, where the buoy can't see."""
     swell = seen if spot['point'] == 'bay' else model
-    cond = {k: swell.get(k) for k in ('height', 'period', 'direction')}
+    cond = {k: swell.get(k) for k in ('height', 'period', 'direction', 'surf')}
     cond |= {k: seen.get(k) for k in ('wind_speed', 'wind_direction')}
     if not rules.is_light_hour(t) or cond['height'] is None or cond['wind_speed'] is None:
         return None

@@ -33,7 +33,7 @@ def swell_line(h, p, deg):
         return 'No swell'
     gap = f', {p:.0f} seconds apart' if p else ''
     frm = f' from the {rules.direction_word(deg)}' if deg is not None else ''
-    return f'{size(h)} swell{frm} ({h:.1f} m{gap})'
+    return f"{'Tiny' if h < 0.3 else size(h)} swell{frm} ({h:.1f} m{gap})"
 
 
 def conditions_line(c):

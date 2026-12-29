@@ -90,10 +90,16 @@ def test_wind_swinging_offshore_buzzes():
 
 def test_a_maybe_is_worth_a_buzz_but_a_small_day_is_not():
     drop = [(0, 14, 90), (17, 4, 90)]
-    sent = buzzes(drop, swell=(0.6, 11, 95))                           # just under 0.65 m
+    sent = buzzes(drop, swell=(0.42, 11, 95))                          # 0.8 m on the beach, needs 0.85
     assert titles(sent) == [DROPPED] and 'Ocean Beach and Waimārama: maybe (too small).' in sent[0][2]
-    assert buzzes(drop, swell=(0.4, 11, 95)) == []
+    assert buzzes(drop, swell=(0.3, 11, 95)) == []
     assert buzzes(drop, swell=(0.9, 4, 95)) == []                      # chop
+
+
+def test_a_small_swell_with_a_long_gap_counts_for_more_than_the_same_size_of_short_swell():
+    """0.4 m at the buoy was a good day out at Waimārama on 29 and 30 Dec 2026, because it was groundswell."""
+    assert titles(buzzes([(0, 4, 90)], swell=(0.4, 14, 95), end=12)) == [OCEAN]
+    assert buzzes([(0, 4, 90)], swell=(0.4, 8, 95), end=12) == []
 
 
 def test_quiet_when_nothing_changes_or_it_is_nearly_dark():
@@ -101,6 +107,7 @@ def test_quiet_when_nothing_changes_or_it_is_nearly_dark():
     assert DROPPED not in titles(buzzes([(0, 4, 90)]))
     assert DROPPED not in titles(buzzes([(0, 14, 90), (20, 3, 90)]))   # an hour before last light
     assert buzzes([(0, 14, 90), (3, 4, 90)], start=2, end=5.9) == []   # before 6am
+    assert buzzes([(0, 4, 90)], start=20.1) == []                      # comes good with no time left to surf it
 
 
 def test_a_beach_that_has_just_buzzed_is_not_named_again():
@@ -118,6 +125,38 @@ def test_a_second_go_the_same_day_still_buzzes():
 def test_wind_that_keeps_flicking_does_not_keep_buzzing():
     steps = [(0, 14, 90)] + [(12 + n / 2, 4 if n % 2 == 0 else 14, 90) for n in range(12)]
     assert titles(buzzes(steps, end=18)).count(DROPPED) <= 2
+
+
+def test_one_long_good_spell_is_one_buzz():
+    """On all day: say so once, not every few hours."""
+    assert titles(buzzes([(0, 4, 90)], start=6)) == [OCEAN]
+
+
+def test_the_morning_message_covers_the_beach_that_is_already_on():
+    """A beach on at 6am is in the morning message, so its own alert keeps quiet. An hour here and there
+    isn't worth a message at all."""
+    six = datetime(2026, 12, 28, 6, 0, tzinfo=app.NZ_TZ)
+
+    def morning(good_until):
+        hours = [{'valid_time': six + timedelta(hours=n), 'swell_height': 0.7, 'swell_period': 11 / config.FORECAST_PERIOD_FACTOR,
+                  'swell_direction': 95, 'wind_speed': 4 if 6 + n < good_until else 16, 'wind_direction': 90} for n in range(16)]
+        store, sent = Readings(lambda t: (4, 90), (0.7, 11, 95)), []
+        with mock.patch.multiple(app, store=store, now_nz=lambda: store.now, current_forecast=lambda point='bay': hours,
+                                 forecast_now=lambda t, point='bay': hours[0]), \
+                mock.patch.object(app.alerts, 'send', lambda title, message, **k: sent.append((title, message)) or True):
+            store.now = six - timedelta(minutes=5)
+            app.check_alerts()
+            store.now = six
+            app.morning_digest()
+            for _ in range(24):
+                store.now += timedelta(minutes=5)
+                app.check_alerts()
+        return sent
+
+    sent = morning(good_until=12)
+    assert len(sent) == 1 and sent[0][0] == 'Surf potential today', sent
+    assert sent[0][1].startswith('Ocean Beach and Waimārama, 6am–12pm: Small swell from the east (0.7 m, 11 seconds apart)'), sent
+    assert [title for title, _ in morning(good_until=7)] == [OCEAN]    # no morning message, so it gets its own
 
 
 def test_a_beach_the_wind_alert_does_not_name_keeps_its_own():

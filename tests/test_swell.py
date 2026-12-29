@@ -24,6 +24,8 @@ NZ = ZoneInfo('Pacific/Auckland')
 AWATOTO = next(s for s in config.SPOTS if s['id'] == 'awatoto')
 WAIMARAMA = next(s for s in config.SPOTS if s['id'] == 'waimarama')
 T = datetime(2026, 12, 10, 15, 0, tzinfo=NZ)   # incoming tide (low 13:37, high 19:40)
+app.now_nz = lambda: T          # the same moment every run, whatever the real tide is doing
+app.catch_up = lambda: None     # no network in tests
 
 
 def buoy_rows(*readings):
@@ -43,7 +45,7 @@ def forecast_row(swell, secondary=(None, None, None), wind=(None, None)):
 
 
 def conditions(sw, wind_speed, wind_dir):
-    return {'height': sw['height'], 'period': sw['period'], 'direction': sw['direction'],
+    return {'height': sw['height'], 'period': sw['period'], 'direction': sw['direction'], 'surf': sw.get('surf'),
             'wind_speed': wind_speed, 'wind_direction': wind_dir}
 
 
@@ -82,6 +84,22 @@ def test_silent_buoy_is_not_called_chop():
 def test_forecast_ignores_swell_from_outside_the_window():
     sw = rules.forecast_swell(forecast_row((1.5, 10, 300), (0.5, 9, 100)))
     assert sw['height'] == 0.5 and sw['direction'] == 100
+
+
+def test_the_strongest_swell_gives_its_name_not_the_tallest():
+    """0.45 m of 12 second groundswell does more on a beach than 0.6 m of 6 second windswell on top of it."""
+    sw = rules.forecast_swell(forecast_row((0.6, 5, 95), (0.45, 10, 120)))
+    assert sw['direction'] == 120 and sw['period'] > 10 and sw['height'] == 0.75
+
+
+def test_size_on_the_beach_grows_with_the_gap_between_waves():
+    size = lambda *trains: rules.surf_height(trains)
+    assert size() == 0 and size((0.4, None)) == 0
+    assert size((0.4, 8)) < size((0.4, 11)) < size((0.4, 14)) < 1.1
+    assert size((0.4, 14)) < size((0.4, 14), (0.4, 7)) < size((0.8, 14))
+    # what it gave on the days that were surfed, and the smallest that counts
+    least = WAIMARAMA['min_surf']
+    assert size((0.42, 12)) < least <= size((0.45, 12.5))
 
 
 def test_no_swell_anywhere():

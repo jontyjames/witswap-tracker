@@ -62,6 +62,10 @@ QUIET_BEFORE = 6             # no phone alerts before this hour, even if it's li
 #   faces                  -> the way the beach looks out to sea. Swell coming at an angle
 #                             loses size (energy along the beach falls with the angle), so a
 #                             south swell counts for about half at Waimārama. None = no change.
+#   min_height             -> how big the swell has to be out at the buoy
+#   min_surf               -> used instead where it's set: how tall the waves have to stand up on the
+#                             beach. It counts size and seconds apart together, because a small swell
+#                             with a long gap still makes a real wave (see surf_height in rules.py).
 #   watch                  -> what the numbers can't tell you, shown on the page
 #   tide 'rising'          -> incoming tide (after low, before high)
 #   tide ('high', 2.5)     -> within 2.5 h either side of high tide
@@ -84,7 +88,9 @@ SPOTS = [
         'watch': 'South swell mostly runs past these beaches. The size shown is already cut down for that, but only roughly.',
         'point': 'coast',
         'faces': 100,
-        'min_height': 0.65,
+        # Set from the days it was surfed: 28 to 30 Dec 2026 were 0.9 to 1.2 m by this measure, and most
+        # quiet days that month 0.5 to 0.8. Three days isn't many, so nudge it as more come in.
+        'min_surf': 0.85,
         'min_period': 10.0,
         'swell_dir': None,
         'wind': 'offshore_or_light',
@@ -118,8 +124,10 @@ WIND_STATIONS = {
 # Set NTFY_TOPIC in Render's environment. Leave empty to switch alerts off.
 NTFY_TOPIC = os.environ.get('NTFY_TOPIC', '').strip()
 NTFY_SERVER = os.environ.get('NTFY_SERVER', 'https://ntfy.sh').rstrip('/')
-ALERT_COOLDOWN_HOURS = 6     # don't re-alert the same spot within this
+ALERT_COOLDOWN_HOURS = 6     # don't re-alert the same spot within this, even if it went off and came back
+ALERT_REPEAT_HOURS = 20      # while a spot simply stays on, remind at most this often
 WIND_ALERT_COOLDOWN_HOURS = 4   # same, for "the wind has dropped off" and "gone offshore"
-WIND_ALERT_LIGHT_MIN = 60    # no wind alert with less daylight left than this
+ALERT_LIGHT_MIN = 60         # no surf alerts with less daylight left than this
 FEED_ALERT_MINUTES = 60      # phone alert (and Uptime Robot "down") when no data for this long
 DIGEST_HOUR = 6              # morning "coming up today" message, local hour
+DIGEST_MIN_HOURS = 2         # a beach needs at least this long a window to be in it
