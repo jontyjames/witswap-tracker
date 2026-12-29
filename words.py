@@ -2,11 +2,16 @@
 so someone who knows nothing about swell or wind can follow it."""
 import config
 import rules
+from rules import rounded
 
 STATUS = {'cooking': 'Potential', 'maybe': 'Maybe', 'no': 'Not likely'}
 # Why a spot isn't lining up, shortest useful version. Most important first.
 REASONS = [('Swell', 'Too small'), ('Period', 'Weak swell'), ('Direction', 'Wrong angle'),
            ('Wind', 'Wrong wind'), ('Tide', 'Wrong tide')]
+
+
+def sentence(s, end='.'):
+    return s[:1].upper() + s[1:] + end
 
 
 def size(h):
@@ -17,36 +22,34 @@ def size(h):
 
 
 def wind(speed, deg):
-    """{'level': 'clean', 'soso' or 'messy', 'text'}. Clean uses the same limits as the spot rules."""
-    if speed is None:
-        return {'level': None, 'text': 'no wind reading'}
-    clean, _ = rules.wind_ok(speed, deg)
-    offshore = rules.in_range(deg, *config.OFFSHORE_WIND)
-    side = 'off the land' if offshore else 'off the sea' if rules.in_range(deg, 20, 160) else 'across the beach'
-    level = 'clean' if clean else 'soso' if speed <= config.BREEZE_KN else 'messy'
-    strength = 'light ' if speed <= config.LIGHT_WIND_KN else 'strong ' if offshore and not clean else ''
-    return {'level': level, 'text': f'{strength}wind {side}'}
+    """{'level': 'clean', 'soso' or 'messy', 'text': 'east 104°, 6 knots'}. Clean uses the same limits
+    as the spot rules."""
+    clean, text = rules.wind_ok(speed, deg)
+    level = None if speed is None else 'clean' if clean else 'soso' if speed <= config.BREEZE_KN else 'messy'
+    return {'level': level, 'text': text}
 
 
-def swell_line(h, p, deg):
+def swell_line(c, spot=None):
+    """'Small swell from the east (0.7 m, 11 seconds apart)', or for a beach that's judged by the size it
+    stands up to: 'About 0.9 m on the beach from the east, 14 seconds apart'"""
+    h, p, deg = c.get('height'), c.get('period'), c.get('direction')
     if not h or h < 0.1:
         return 'No swell'
-    gap = f', {p:.0f} seconds apart' if p else ''
+    gap = f', {rounded(p)} seconds apart' if p else ''
     frm = f' from the {rules.direction_word(deg)}' if deg is not None else ''
-    return f"{'Tiny' if h < 0.3 else size(h)} swell{frm} ({h:.1f} m{gap})"
+    if spot and 'min_surf' in spot and c.get('surf'):
+        return f"About {rounded(c['surf'], 1)} m on the beach{frm}{gap}"
+    return f"{'Tiny' if h < 0.3 else size(h)} swell{frm} ({rounded(h, 1)} m{gap})"
 
 
-def conditions_line(c):
-    return (f"{swell_line(c.get('height'), c.get('period'), c.get('direction'))} "
-            f"with {wind(c.get('wind_speed'), c.get('wind_direction'))['text']}")
+def conditions_line(c, spot=None):
+    return f"{swell_line(c, spot)}. Wind {wind(c.get('wind_speed'), c.get('wind_direction'))['text']}"
 
 
 def beach_line(spot, call):
     """One beach in a phone alert: 'Awatoto: maybe (weak swell). Medium swell from the east (0.9 m, ...).'"""
     why = f" ({reason(call['checks']).lower()})" if call['status'] != 'cooking' else ''
-    c = call['cond']
-    return (f"{spot['name']}: {STATUS[call['status']].lower()}{why}. "
-            f"{swell_line(c['height'], c['period'], c['direction'])}.")
+    return f"{spot['name']}: {STATUS[call['status']].lower()}{why}. {swell_line(call['cond'], spot)}."
 
 
 def hour(dt):

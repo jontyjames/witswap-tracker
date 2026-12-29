@@ -13,7 +13,7 @@ os.environ['SQLITE_PATH'] = os.path.join(tempfile.mkdtemp(), 'test.db')
 import app    # noqa: E402
 import config  # noqa: E402
 
-DROPPED, OFFSHORE = 'The wind has dropped off', 'The wind has gone offshore'
+DROPPED, SWUNG = 'The wind has dropped off', 'The wind has swung west'
 OCEAN, STINGRAY = 'Potential at Ocean Beach and Waimārama', 'Potential at Stingray Bay'
 
 
@@ -77,15 +77,15 @@ def test_a_sea_breeze_dying_with_swell_buzzes_once():
     assert titles(sent) == [DROPPED], sent
     when, _, message = sent[0]
     assert '17:10' <= when <= '17:40'
-    assert message.startswith("14 knots at 4pm, ") and "That's at the port." in message
-    assert 'Ocean Beach and Waimārama: potential. Small swell from the east (0.7 m, 11 seconds apart).' in message
+    assert message.startswith("It was east 90°, 14 knots at 4pm, now east 90°, 4 knots. That's at the port.")
+    assert 'Ocean Beach and Waimārama: potential. About 1.2 m on the beach from the east, 11 seconds apart.' in message
     assert 'Awatoto' not in message                                    # 0.7 m is too small there
 
 
-def test_wind_swinging_offshore_buzzes():
+def test_wind_swinging_round_to_the_west_buzzes():
     sent = buzzes([(0, 14, 90), (14, 14, 280)], end=18)
-    assert titles(sent) == [OFFSHORE], sent
-    assert sent[0][2].startswith("14 knots off the land now. It was 14 from the east at 1pm. That's at the port.")
+    assert titles(sent) == [SWUNG], sent
+    assert sent[0][2].startswith("It was east 90°, 14 knots at 1pm, now west 280°, 14 knots. That's at the port.")
 
 
 def test_a_maybe_is_worth_a_buzz_but_a_small_day_is_not():
@@ -155,7 +155,7 @@ def test_the_morning_message_covers_the_beach_that_is_already_on():
 
     sent = morning(good_until=12)
     assert len(sent) == 1 and sent[0][0] == 'Surf potential today', sent
-    assert sent[0][1].startswith('Ocean Beach and Waimārama, 6am–12pm: Small swell from the east (0.7 m, 11 seconds apart)'), sent
+    assert sent[0][1].startswith('Ocean Beach and Waimārama, 6am–12pm: About 1.2 m on the beach from the east'), sent
     assert [title for title, _ in morning(good_until=7)] == [OCEAN]    # no morning message, so it gets its own
 
 

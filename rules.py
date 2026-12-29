@@ -12,20 +12,43 @@ import config
 import sun
 import tides
 
-COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
-           'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
+DIRECTIONS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest']
 
 
-DIRECTIONS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west']
-
-
-def compass(deg):
-    return COMPASS[int(round(deg / 22.5)) % 16] if deg is not None else '?'
+def rounded(v, decimals=0):
+    """A number as text, rounded the way people do it and the page's own code does: 12.5 is 13.
+    Python would say 12, and then the sentence and the chart beside it disagree."""
+    k = 10 ** decimals
+    return f'{math.floor(v * k + 0.5) / k:.{decimals}f}'
 
 
 def direction_word(deg):
-    """'north', 'north-east' ... for people who don't read compass letters."""
-    return DIRECTIONS[int(round(deg / 45)) % 8] if deg is not None else None
+    """'north', 'northeast' ... for people who don't read compass letters."""
+    return DIRECTIONS[int(rounded(deg / 45)) % 8] if deg is not None else None
+
+
+def wind_text(speed, deg):
+    """Where the wind comes from, the exact angle, and how strong: 'east 104°, 6 knots'"""
+    if speed is None:
+        return 'no wind reading'
+    if speed < 0.5:
+        return 'no wind'
+    where = f'{direction_word(deg)} {int(rounded(deg)) % 360}°' if deg is not None else 'any direction'
+    return f"{where}, {rounded(speed)} knot{'' if rounded(speed) == '1' else 's'}"
+
+
+def wind_mean(rows):
+    """Several wind readings as one: the average speed, the way the air went overall (stronger readings
+    count for more), and how steady that was, from 1 (it never moved) down to 0 (all over the place)."""
+    speeds = [r['wind_speed'] for r in rows if r.get('wind_speed') is not None]
+    known = [(r['wind_speed'], math.radians(r['wind_direction'])) for r in rows
+             if r.get('wind_speed') is not None and r.get('wind_direction') is not None]
+    total = sum(s for s, _ in known)
+    out = {'wind_speed': round(sum(speeds) / len(speeds), 2) if speeds else None, 'wind_direction': None, 'steady': 0}
+    if total:
+        u, v = sum(s * math.sin(d) for s, d in known), sum(s * math.cos(d) for s, d in known)
+        out.update(wind_direction=round(math.degrees(math.atan2(u, v)) % 360, 1), steady=round(math.hypot(u, v) / total, 2))
+    return out
 
 
 def in_range(deg, lo, hi):
@@ -36,15 +59,10 @@ def in_range(deg, lo, hi):
 
 
 def wind_ok(speed, direction):
-    if speed is None:
-        return False, 'no wind data'
-    if speed <= config.LIGHT_WIND_KN:
-        return True, f'light, {speed:.0f} knots'
-    if in_range(direction, *config.OFFSHORE_WIND) and speed <= config.MAX_OFFSHORE_KN:
-        return True, f'off the land, {speed:.0f} knots'
-    if in_range(direction, *config.OFFSHORE_WIND):
-        return False, f'off the land but strong, {speed:.0f} knots'
-    return False, f'from the {direction_word(direction)}, {speed:.0f} knots'
+    """(is it light, or blowing off the land and not too strong, in words)"""
+    offshore = in_range(direction, *config.OFFSHORE_WIND)
+    ok = speed is not None and (speed <= config.LIGHT_WIND_KN or offshore and speed <= config.MAX_OFFSHORE_KN)
+    return ok, wind_text(speed, direction)
 
 
 def evaluate(spot, c, when):
@@ -60,14 +78,14 @@ def evaluate(spot, c, when):
     checks.append({'name': 'Swell', 'ok': ok,
                    'need': f'Waves that stand up to {least:g} m or more' if on_beach else f'Swell of {least:g} m or more',
                    'detail': 'no data' if h is None else f'just under {least:g} m'
-                   if not ok and round(h, 1) >= least else f"{'about ' if on_beach else ''}{h:.1f} m"})
+                   if not ok and float(rounded(h, 1)) >= least else f"{'about ' if on_beach else ''}{rounded(h, 1)} m"})
 
     ok = p is not None and p >= spot['min_period']
     near_miss |= (not ok and p is not None and p >= spot['min_period'] - 1)
     checks.append({'name': 'Period', 'ok': ok,
                    'need': f"Waves {spot['min_period']:g} seconds apart or more",
                    'detail': 'just chop' if p is None else f"just under {spot['min_period']:g} seconds"
-                   if not ok and round(p) >= spot['min_period'] else f'{p:.0f} seconds'})
+                   if not ok and int(rounded(p)) >= spot['min_period'] else f'{rounded(p)} seconds'})
 
     if spot.get('swell_dir'):
         lo, hi = spot['swell_dir']
@@ -79,7 +97,7 @@ def evaluate(spot, c, when):
     if spot.get('wind'):
         ok, detail = wind_ok(c.get('wind_speed'), c.get('wind_direction'))
         checks.append({'name': 'Wind', 'ok': ok, 'detail': detail,
-                       'need': 'Light wind, or wind off the land',
+                       'need': f'Wind {config.LIGHT_WIND_KN} knots or less, or offshore (southwest round to northwest)',
                        'short': 'Too windy' if in_range(c.get('wind_direction'), *config.OFFSHORE_WIND) else 'Onshore'})
 
     tide_rule = spot.get('tide')
@@ -92,7 +110,7 @@ def evaluate(spot, c, when):
         elif isinstance(tide_rule, tuple) and tide_rule[0] == 'high':
             hrs = st and st['hours_from_high']
             ok = hrs is not None and abs(hrs) <= tide_rule[1]
-            detail = (f'{abs(hrs):.1f} hours {"after" if hrs > 0 else "before"} high'
+            detail = (f'{rounded(abs(hrs), 1)} hours {"after" if hrs > 0 else "before"} high'
                       if hrs is not None else 'unknown')
             checks.append({'name': 'Tide', 'ok': ok, 'detail': detail,
                            'need': f'Within {tide_rule[1]:g} hours of high tide'})

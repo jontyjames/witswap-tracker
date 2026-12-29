@@ -5,7 +5,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -129,7 +129,6 @@ def page_with(swell, wind=(5, 280)):
     start = now.replace(hour=0) - timedelta(days=1)
     rows = [{'valid_time': start + timedelta(hours=n), **forecast_row(swell, wind=wind)} for n in range(120)]
     app.forecasts.update(rows={'bay': rows, 'coast': rows}, tried=time.monotonic())
-    app.catch_up = lambda: None   # no network in tests
     r = app.app.test_client().get('/api/page')
     assert r.status_code == 200
     return r.get_json()
@@ -146,14 +145,13 @@ def test_quiet_days_say_so():
     page = page_with((0.2, 5, 90))
     assert page['next'] == 'No beach is lining up for the next few days.'
     assert [d['text'] for d in page['later']] == ['nothing lining up'] * 2
-    assert len(page['hours']) == 72 and page['days']['tomorrow']
+    assert len(page['hours']) == 72 and page['hours'][-1]['wind'] == 5
 
 
 def test_good_day_is_called_potential_with_hours():
     page = page_with((1.4, 10, 95))
-    tomorrow = [h['spots']['waimarama'] for h in page['hours'][48:]]
-    light = [n for n, s in enumerate(tomorrow) if s]
-    assert all(tomorrow[n] == 'cooking' for n in light)
+    ahead = [h['spots']['waimarama'] for h in page['hours'] if not h['past']]
+    assert len(ahead) == 24 and {s for s in ahead if s} == {'cooking'}
     assert 'potential at Ocean Beach and Waimārama' in page['later'][0]['text']
 
 
@@ -161,17 +159,44 @@ def test_page_survives_with_nothing_live():
     page = page_with((1.4, 10, 95))     # the test database is empty: no buoy, no wind station
     assert not page['wind'] and not page['waves']
     assert page['title'] == 'No live readings right now'
-    assert page['days']['yesterday'] == '' and page['days']['tomorrow']
+    assert page['story'] == {'wind': '', 'swell': ''} and page['hours'][-1]['wind'] == 5
     app.forecasts.update(rows={}, tried=time.monotonic())    # and now no forecast either
     page = app.app.test_client().get('/api/page').get_json()
-    assert page['days']['tomorrow'] == '' and len(page['hours']) == 72
+    assert page['hours'][-1]['wind'] is None and len(page['hours']) == 72
+
+
+def test_the_page_works_at_every_hour_of_the_day():
+    seen = set()
+    for n in range(48):
+        with mock.patch.object(app, 'now_nz', lambda: T.replace(hour=n // 2, minute=5 + n % 2 * 50)):
+            page = page_with((1.4, 12, 95))     # no wind station here, so only Stingray Bay can be on
+        assert len(page['hours']) == 72 and sum(h['past'] for h in page['hours']) == 48
+        on = page['title'].startswith('Potential now')
+        assert page['next'].startswith('Should last until ') == on, page['next']
+        seen.add(on)
+    assert seen == {True, False}
+
+
+def test_the_weekends_the_clocks_change():
+    """2am comes round twice on 4 April 2027, and never comes on 26 September."""
+    for now in (datetime(2027, 4, 4, 12, 10, tzinfo=NZ), datetime(2027, 9, 26, 12, 10, tzinfo=NZ)):
+        store = storage.SQLiteStore(os.path.join(tempfile.mkdtemp(), 't.db'))
+        for n in range(90):
+            o = (now.astimezone(timezone.utc) - timedelta(minutes=30 * n)).isoformat()
+            store.save_station({'observed_at': o, 'fetched_at': o, 'clarke_speed': 5, 'clarke_direction': 270})
+        with mock.patch.multiple(app, now_nz=lambda: now, store=store):
+            page = page_with((1.4, 12, 95))
+        times = [datetime.fromisoformat(h['t']) for h in page['hours']]
+        assert len(times) == 72 and {b - a for a, b in zip(times, times[1:])} == {timedelta(hours=1)}
+        marks = [m[0] for m in page['wind_marks']]
+        assert marks == sorted(marks) and marks[-1] == 47 * 60 and marks[0] == 47 * 60 - 89 * 30
 
 
 def test_nobody_ever_reads_the_word_cooking():
     page = page_with((1.4, 10, 95))
     del page['hours']                            # the drawing data keeps its internal codes
     text = json.dumps(page).replace('"status": "cooking"', '')
-    assert 'cooking' not in text.lower()
+    assert 'cooking' not in text.lower() and 'off the land' not in text
     sent = []
     app.alerts.send = lambda title, body='', **kw: sent.append(f'{title} {body}') or True
     app.morning_digest()
@@ -235,7 +260,6 @@ def test_a_failed_forecast_never_passes_bay_swell_off_as_ocean_beach():
     def down():
         fetches.append(1)
         raise OSError('forecast site is down')
-    app.catch_up = lambda: None   # no network in tests
     app.forecast.fetch = down
     app.forecasts.update(rows={}, tried=float('-inf'))
     with mock.patch.object(app, 'store', store):

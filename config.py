@@ -12,6 +12,10 @@ POLL_MINUTES = int(os.environ.get('POLL_MINUTES', 5))
 # How far ahead to use the saved forecast if the live one can't be reached (hours).
 FORECAST_HOURS = 72
 
+# The page shows this much of what was measured, then this much forecast (hours).
+PAGE_HOURS_BACK = 48
+PAGE_HOURS_AHEAD = 24
+
 # ── The port buoy ──
 # The port feed reports one buoy (TAS00170; it also lists the same readings as TAB00140,
 # which the reader drops). If more buoys report, the spot calls use whichever shows the
@@ -126,7 +130,7 @@ NTFY_TOPIC = os.environ.get('NTFY_TOPIC', '').strip()
 NTFY_SERVER = os.environ.get('NTFY_SERVER', 'https://ntfy.sh').rstrip('/')
 ALERT_COOLDOWN_HOURS = 6     # don't re-alert the same spot within this, even if it went off and came back
 ALERT_REPEAT_HOURS = 20      # while a spot simply stays on, remind at most this often
-WIND_ALERT_COOLDOWN_HOURS = 4   # same, for "the wind has dropped off" and "gone offshore"
+WIND_ALERT_COOLDOWN_HOURS = 4   # same, for "the wind has dropped off" and "has swung west"
 ALERT_LIGHT_MIN = 60         # no surf alerts with less daylight left than this
 FEED_ALERT_MINUTES = 60      # phone alert (and Uptime Robot "down") when no data for this long
 DIGEST_HOUR = 6              # morning "coming up today" message, local hour

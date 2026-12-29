@@ -1,8 +1,9 @@
-"""The run-through: what the wind and swell have actually been doing, in plain sentences.
+"""What the wind and swell have been doing, in short plain sentences.
 
-Everything here works on hours, {hour: {'wind_speed', 'wind_direction', 'height', 'period'}},
-where 'period' is only filled when the buoy could feel real swell under the chop. No network
-and no database, so any saved day can be replayed through it (see tests/test_story.py).
+Everything here works on hours, {hour: {'wind_speed', 'wind_direction', 'steady', 'height', 'period'}},
+where 'period' is only filled when the buoy could feel real swell under the chop, and 'steady' runs from
+1 (the wind never moved that hour) down to 0 (all over the place). No network and no database, so any
+saved day can be replayed through it (see tests/test_story.py).
 """
 import math
 from datetime import timedelta
@@ -11,91 +12,118 @@ from statistics import mean, median
 import config
 import rules
 import words
+from rules import rounded
 
 LIGHT = config.LIGHT_WIND_KN
-WAKING = range(5, 21)          # the hours a day's summary covers
+HOUR = timedelta(hours=1)
+SHIFTY_KN, SHIFTY = 2, 0.6     # weaker or less steady than this, and the wind has no real direction
+CHANGE, CALM = 0.2, 0.2        # how big a change of wind has to be, and how long a calm, to be worth a mention
+GROUNDSWELL = 11.5             # seconds apart, from here up it's come a long way
 
 
 def _hour(t):
     return {0: 'midnight', 12: 'noon'}.get(t.hour, words.hour(t))
 
 
-def _direction(rows):
-    u = sum(r['wind_speed'] * math.sin(math.radians(r['wind_direction'])) for r in rows)
-    v = sum(r['wind_speed'] * math.cos(math.radians(r['wind_direction'])) for r in rows)
-    return math.degrees(math.atan2(u, v)) % 360
+def turn(a, b):
+    """Degrees between two directions, the short way round."""
+    return abs((a - b + 180) % 360 - 180)
 
 
-def _state(speed, deg, before=None):
-    """'light', 'offshore', 'strong' (offshore but too much) or 'messy'. A knot of give around
-    the light-wind line stops an 8 knot day from reading as a dozen changes."""
-    limit = LIGHT + (1 if before == 'light' else 0)
-    if speed <= limit:
-        return 'light'
-    if rules.in_range(deg, *config.OFFSHORE_WIND):
-        return 'offshore' if speed <= config.MAX_OFFSHORE_KN else 'strong'
-    return 'messy'
+def _shifty(r):
+    return r['wind_speed'] < SHIFTY_KN or r['wind_direction'] is None or r.get('steady', 1) < SHIFTY
 
 
-def spells(hours):
-    """Boil hours down to at most three spells: [{'state', 'start', 'end', 'rows'}]."""
-    known = [(t, r) for t, r in sorted(hours.items())
-             if r.get('wind_speed') is not None and r.get('wind_direction') is not None]
-    out = []
-    for t, r in known:
-        state = _state(r['wind_speed'], r['wind_direction'], out[-1]['state'] if out else None)
-        if out and out[-1]['state'] == state:
-            out[-1]['rows'].append(r)
-            out[-1]['end'] = t + timedelta(hours=1)
+def _spell(rows, shifty):
+    """Some hours in a row as one spell: {'from', 'to', 'word' (None when it had no real direction), 'deg', 'rows'}"""
+    deg = None if shifty else rules.wind_mean([r for _, r in rows])['wind_direction']
+    return {'from': rows[0][0], 'to': rows[-1][0] + HOUR, 'word': rules.direction_word(deg), 'deg': deg, 'rows': rows}
+
+
+def _spells(hours):
+    """The wind cut into spells, oldest first.
+
+    A spell costs whatever part of its wind cancels itself out (nothing when it all blows one way), plus
+    a flat CHANGE for being one more spell, and the cheapest set of cuts wins. So a real change of wind
+    starts a new spell, and an odd hour, or a wind sitting on the line between two names, doesn't."""
+    rows = [(t, r) for t, r in sorted(hours.items()) if r.get('wind_speed') is not None]
+    sums = [(0, 0, 0, 0)]                          # running totals, so any stretch adds up in one step
+    for _, r in rows:
+        shifty, angle = _shifty(r), math.radians(r['wind_direction'] or 0)
+        weight = 0 if shifty else min(r['wind_speed'], LIGHT) / LIGHT      # a light air has less say
+        sums.append(tuple(a + b for a, b in zip(sums[-1], (
+            weight, weight * math.sin(angle), weight * math.cos(angle), shifty))))
+    best = [(0, 0, False)]                         # up to each row: (cost, where its last spell began, shifty?)
+    for end in range(1, len(rows) + 1):
+        options = []
+        for start in range(end - 1, -1, -1):
+            if rows[end - 1][0] - rows[start][0] != (end - 1 - start) * HOUR:
+                break                              # a gap in the readings is always a cut
+            weight, east, north, shifty = (b - a for a, b in zip(sums[start], sums[end]))
+            so_far = best[start][0] + CHANGE
+            options += [(so_far + weight - math.hypot(east, north) + shifty * CALM, start, False),
+                        (so_far + weight, start, True)]
+        best.append(min(options))
+    out, end = [], len(rows)
+    while end:                                     # follow the cheapest cuts back from now
+        _, start, shifty = best[end]
+        spell, end = _spell(rows[start:end], shifty), start
+        if out and spell['to'] == out[0]['from'] and spell['word'] == out[0]['word']:
+            out[0] = _spell(spell['rows'] + out[0]['rows'], shifty)       # the same name twice is one spell
         else:
-            out.append({'state': state, 'start': t, 'end': t + timedelta(hours=1), 'rows': [r]})
-    # Fold short blips into the longer spell beside them until it reads as a sentence.
-    while len(out) > 1:
-        i = min(range(len(out)), key=lambda n: len(out[n]['rows']))
-        if len(out) <= 3 and len(out[i]['rows']) >= 2:
-            break
-        beside = [n for n in (i - 1, i + 1) if 0 <= n < len(out)]
-        keep = max(beside, key=lambda n: len(out[n]['rows']))
-        a, b = sorted((i, keep))
-        out[a:b + 1] = [{'state': out[keep]['state'], 'start': out[a]['start'], 'end': out[b]['end'],
-                         'rows': out[a]['rows'] + out[b]['rows']}]
-        n = 1
-        while n < len(out):          # neighbours can now match
-            if out[n]['state'] == out[n - 1]['state']:
-                out[n - 1].update(end=out[n]['end'], rows=out[n - 1]['rows'] + out[n]['rows'])
-                del out[n]
-            else:
-                n += 1
+            out.insert(0, spell)
     return out
 
 
-def _spell_words(s):
-    top = max(r['wind_speed'] for r in s['rows'])
-    if s['state'] == 'light':
-        return 'light'
-    if s['state'] == 'offshore':
-        return f'offshore up to {top:.0f} knots'
-    if s['state'] == 'strong':
-        return f'strong offshore up to {top:.0f} knots'
-    deg = _direction(s['rows'])
-    if rules.in_range(deg, 22.5, 157.5):
-        return f"{'a sea breeze' if top < 15 else 'onshore wind'} up to {top:.0f} knots"
-    return f'{rules.direction_word(deg)}erly wind up to {top:.0f} knots'
+def shifts(hours):
+    """The wind boiled down to its spells, to write under its arrows: [{'from', 'to', 'word', 'deg'}]"""
+    return [{k: s[k] for k in ('from', 'to', 'word', 'deg')} for s in _spells(hours)]
 
 
-def wind_line(hours, whole='all day'):
-    """'Light until noon, then a sea breeze up to 10 knots until 7pm, then light.'"""
-    parts = spells(hours)
-    if not parts:
+def wind_story(hours, now):
+    """Which way the wind has been, up to now: 'West overnight up to 8 knots, swung through north at 7am,
+    east since 9am.' Uses the same spells as the words under the arrows, so the two always agree."""
+    since, spells = now - timedelta(hours=20), []
+    for s in _spells({t: r for t, r in hours.items() if t <= now}):
+        rows = [(t, r) for t, r in s['rows'] if t >= since]
+        if rows:
+            spells.append({**s, 'rows': rows})
+    if not spells:
         return ''
-    if len(parts) == 1:
-        state = parts[0]['state']
-        mixed = any(_state(r['wind_speed'], r['wind_direction'], state) != state for r in parts[0]['rows'])
-        text = f"{'mostly ' if mixed else ''}{_spell_words(parts[0])} {whole}"
-    else:
-        text = ', then '.join(_spell_words(p) + (f" until {_hour(p['end'])}" if p is not parts[-1] else '')
-                              for p in parts)
-    return text[0].upper() + text[1:] + '.'
+    if now - spells[-1]['to'] >= 2 * HOUR:
+        return f"No wind readings since {_hour(spells[-1]['to'])}."
+
+    def name(s):
+        return s['word'] or ('light and shifty' if max(r['wind_speed'] for _, r in s['rows']) <= LIGHT else 'all over the place')
+
+    def top(s):
+        knots = max(r['wind_speed'] for _, r in s['rows'])
+        return f' up to {rounded(knots)} knots' if len(s['rows']) >= 3 and knots >= 3 else ''
+
+    def join(some):
+        return {**some[-1], 'from': some[0]['from'], 'rows': [row for s in some for row in s['rows']]}
+
+    latest, old = spells[-1], None
+    for i in range(len(spells) - 2, -1, -1):       # the last wind before this one that held for 3 hours
+        if len(spells[i]['rows']) >= 3:
+            if spells[i]['word'] != latest['word']:
+                old = spells[i]
+                break
+            latest = join(spells[i:])              # the same wind, after a wobble
+    text = []
+    if old:
+        between = [s for s in spells if old['to'] <= s['from'] < latest['from']]
+        night = (now - old['from'] < timedelta(hours=24) and old['from'].hour in (18, 19, 20, 21, 22, 23, 0)
+                 and old['to'].hour in range(5, 11) and now.hour < 20)
+        text.append(f"{name(old)} {'overnight' if night else 'until ' + _hour(old['to'])}{top(old)}")
+        turned = [s for s in between if s['word']]
+        if between and (not turned or sum(len(s['rows']) for s in between) > 4):
+            text.append(f'then {name({**join(between), "word": None})}')
+        elif turned:
+            far = max(turned, key=lambda s: min(turn(s['deg'], x['deg']) if x['deg'] is not None else 180 for x in (old, latest)))
+            text.append(f"swung through {far['word']} at {_hour(far['from'])}")
+    text.append(f"{name(latest)} {'since ' + _hour(latest['from']) if latest['from'] > since else 'all day and night'}{top(latest)}")
+    return words.sentence(', '.join(text))
 
 
 def _swell(hours):
@@ -107,34 +135,46 @@ def _swell(hours):
     return mean(heights), median(periods) if len(periods) * 2 >= len(heights) else None
 
 
-def swell_line(hours):
-    height, period = _swell(hours)
-    if height is None:
-        return ''
-    return (f'Swell around {height:.1f} m, {period:.0f} seconds apart.' if period
-            else f'Mostly chop, around {height:.1f} m.')
+def _lately(hours, now):
+    return {t: r for t, r in hours.items() if now - timedelta(hours=4) < t <= now}
 
 
-def swell_trend(hours, now):
-    """The last three hours against the same hours yesterday."""
-    last = {t: r for t, r in hours.items() if now - timedelta(hours=4) < t <= now}
-    before = {t: r for t, r in hours.items() if now - timedelta(hours=28) < t <= now - timedelta(hours=24)}
-    (h, p), (h0, p0) = _swell(last), _swell(before)
+def swell_gap(hours, now):
+    """Seconds between waves lately, or None when it's mostly chop."""
+    return _swell(_lately(hours, now))[1]
+
+
+def swell_trend(hours, now, latest=None):
+    """The last few hours at the buoy against the same hours yesterday. latest: the newest height, to
+    quote as the size now, so the sentence matches the number at the top of the page."""
+    (h, p), (h0, p0) = _swell(_lately(hours, now)), _swell(_lately(hours, now - timedelta(hours=24)))
     if h is None:
         return ''
-    gap = f', {p:.0f} seconds apart' if p else ''
+    up, down = h0 is not None and h - h0 >= 0.1 and h >= h0 * 1.2, h0 is not None and h0 - h >= 0.1 and h0 >= h * 1.2
+    h = latest or h
+    name = 'Chop' if not p else 'Groundswell' if p >= GROUNDSWELL else 'Swell'
+    gap, size, was = f', {rounded(p)} seconds apart' if p else '', rounded(h, 1), h0 is not None and rounded(h0, 1)
     if h0 is None:
-        return swell_line(last)
+        return f'{name} around {size} m{gap}.'
     if p and not p0:
-        return f'Real swell now{gap}. This time yesterday was just chop.'
-    if h - h0 >= 0.1 and h >= h0 * 1.2:
-        return (f'Swell is up from {h0:.1f} to {h:.1f} m since this time yesterday{gap}.' if p else
-                f'Choppier than this time yesterday, up from {h0:.1f} to {h:.1f} m, but no real swell in it.')
-    if h0 - h >= 0.1 and h0 >= h * 1.2:
-        return f"{'Swell' if p else 'Chop'} is down from {h0:.1f} to {h:.1f} m since this time yesterday{gap}."
+        return f'Real swell now, {size} m{gap}. This time yesterday was just chop.'
+    if up:
+        return (f'{name} up from {was} to {size} m since this time yesterday{gap}.' if p else
+                f'Choppier than this time yesterday, up from {was} to {size} m, but no real swell in it.')
+    if down:
+        return f'{name} down from {was} to {size} m since this time yesterday{gap}.'
     if p and p - p0 >= 3:
-        return f'Same size as this time yesterday, {h:.1f} m, but more push: {p:.0f} seconds apart, was {p0:.0f}.'
-    return f"{'Swell' if p else 'Chop'} steady at {h:.1f} m{gap}."
+        return f'Same size as this time yesterday, {size} m, but more push: {rounded(p)} seconds apart, was {rounded(p0)}.'
+    return f'{name} steady at {size} m{gap}.'
+
+
+def _state(speed, deg):
+    """'light', 'offshore', 'strong' (offshore but too much) or 'messy'"""
+    if speed <= LIGHT:
+        return 'light'
+    if rules.in_range(deg, *config.OFFSHORE_WIND):
+        return 'offshore' if speed <= config.MAX_OFFSHORE_KN else 'strong'
+    return 'messy'
 
 
 def change(hours, expected, now, wind):
@@ -147,83 +187,59 @@ def change(hours, expected, now, wind):
     if speed is None:
         return None
     this_hour = now.replace(minute=0, second=0, microsecond=0)
-    past = [(this_hour - timedelta(hours=n), hours.get(this_hour - timedelta(hours=n), {})) for n in range(1, 6)]
+    past = [(this_hour - n * HOUR, hours.get(this_hour - n * HOUR, {})) for n in range(1, 6)]
     past = [(t, r) for t, r in past if r.get('wind_speed') is not None and r.get('wind_direction') is not None]
     messy = [(t, r) for t, r in past if _state(r['wind_speed'], r['wind_direction']) == 'messy']
-    fc, last_fc = expected.get(this_hour), expected.get(this_hour - timedelta(hours=1))
-    last = past[0] if past and past[0][0] == this_hour - timedelta(hours=1) else None
+    fc, last_fc = expected.get(this_hour), expected.get(this_hour - HOUR)
+    last = past[0] if past and past[0][0] == this_hour - HOUR else None
     # Two hours running, so one odd reading doesn't count. The port normally reads a couple of
     # knots over the forecast, so "calmer" needs a smaller gap than "windier".
     calmer = (speed <= LIGHT < (fc or 0) and fc - speed >= 3 and last and last[1]['wind_speed'] <= LIGHT
               and (last_fc or 0) - last[1]['wind_speed'] >= 3)
     windier = (fc is not None and last_fc is not None and speed > LIGHT and speed - fc >= 8 and last
                and last[1]['wind_speed'] - last_fc >= 8)
-    said = f' The forecast had {fc:.0f}.' if fc is not None and (calmer or windier) else ''
+    said = f' The forecast had {rounded(fc)}.' if fc is not None and (calmer or windier) else ''
+    at_port = f'{words.sentence(rules.wind_text(speed, deg))}{said}'
+
+    def found(title, detail, cleaner=False):
+        return {'title': title, 'detail': detail, 'cleaner': cleaner}
 
     if messy:
         top_t, top = max(messy, key=lambda m: m[1]['wind_speed'])
-        was = f"{top['wind_speed']:.0f} knots at {_hour(top_t)}, {speed:.0f} now.{said}"
+        was = (f"It was {rules.wind_text(top['wind_speed'], top['wind_direction'])} at {_hour(top_t)}, "
+               f'now {rules.wind_text(speed, deg)}.{said}')
         if speed <= LIGHT and top['wind_speed'] - speed >= 4:
-            return {'title': 'The wind has dropped off', 'detail': was, 'cleaner': True}
+            return found('The wind has dropped off', was, True)
         if len(messy) >= 2 and _state(speed, deg) == 'offshore':
-            was = (f"{speed:.0f} knots off the land now. It was {top['wind_speed']:.0f} from the "
-                   f"{rules.direction_word(top['wind_direction'])} at {_hour(top_t)}.{said}")
-            return {'title': 'The wind has gone offshore', 'detail': was, 'cleaner': True}
+            return found(f'The wind has swung {rules.direction_word(deg)}', was, True)
     if calmer:
-        return {'title': 'Calmer than forecast', 'detail': f'{speed:.0f} knots at the port.{said}', 'cleaner': False}
+        return found('Calmer than forecast', at_port)
     if windier:
-        return {'title': 'Windier than forecast', 'detail': f'{speed:.0f} knots at the port.{said}', 'cleaner': False}
+        return found('Windier than forecast', at_port)
     lately = [r for _, r in past[:3]]
     if (speed >= LIGHT + 4 and _state(speed, deg) == 'messy' and len(lately) == 3
             and sum(_state(r['wind_speed'], r['wind_direction']) == 'light' for r in lately) >= 2):
-        return {'title': 'The wind has come up', 'detail': f'{speed:.0f} knots now, after a light spell.', 'cleaner': False}
+        return found('The wind has come up', f'{at_port} It was light before that.')
     return None
 
 
-def now_title(wind, height, real_swell):
-    """'Light wind, small swell'"""
+def now_title(wind, height, period):
+    """'Light east wind, small groundswell'. period: None when the buoy only has chop."""
     speed, deg = wind.get('wind_speed'), wind.get('wind_direction')
     if speed is None and height is None:
         return 'No live readings right now'
     if speed is None:
-        air = 'No wind reading'
+        air = 'no wind reading'
+    elif speed < 1.5:
+        air = 'no wind'
     else:
-        gentle = speed <= config.BREEZE_KN
-        from_sea = rules.in_range(deg, 22.5, 157.5)
-        side = f"{rules.direction_word(deg) or 'side'}erly"
-        air = {'light': 'Light wind', 'offshore': 'Wind off the land', 'strong': 'Strong wind off the land',
-               'messy': ('Light sea breeze' if gentle else 'Onshore wind') if from_sea
-               else f'Light {side}' if gentle else f'{side.capitalize()} wind'}[_state(speed, deg)]
+        strength = 'light' if speed <= LIGHT else 'strong' if speed > config.MAX_OFFSHORE_KN else ''
+        air = ' '.join(x for x in (strength, rules.direction_word(deg), 'wind') if x)
     if height is None:
-        return f'{air}, no buoy reading'
-    if not real_swell:
-        return f'{air}, just chop'
-    size = words.size(height).lower()
-    return f'{air}, {size}' if size == 'nearly flat' else f'{air}, {size} swell'
-
-
-def days(hours, ahead, now):
-    """One paragraph each for yesterday, today and tomorrow."""
-    today = now.date()
-
-    def of(source, date, waking=WAKING):
-        return {t: r for t, r in source.items() if t.date() == date and t.hour in waking}
-
-    yesterday = of(hours, today - timedelta(days=1))
-    early = now.hour < 8           # before 8 there's not enough day yet, so tell the night instead
-    so_far = {t: r for t, r in of(hours, today, range(0 if early else 5, 24)).items() if t <= now}
-    tomorrow = of(ahead, today + timedelta(days=1))
-    later = {t: r for t, r in of(ahead, today).items() if t > now}
-    lines = {
-        'yesterday': [wind_line(yesterday), swell_line(yesterday)],
-        'today': [wind_line(so_far, 'overnight' if early else 'all day' if now.hour >= 17 else 'so far'),
-                  swell_trend(hours, now)],
-        'tomorrow': [wind_line(tomorrow), swell_line(tomorrow)],
-    }
-    if len(later) >= 3:
-        lines['today'].append(f'Forecast from here: {_lower(wind_line(later, "for the rest of the day"))}')
-    return {k: ' '.join(x for x in v if x) for k, v in lines.items()}
-
-
-def _lower(s):
-    return s[:1].lower() + s[1:]
+        water = 'no buoy reading'
+    elif not period:
+        water = 'just chop'
+    else:
+        size = words.size(height).lower()
+        water = size if size == 'nearly flat' else f"{size} {'groundswell' if period >= GROUNDSWELL else 'swell'}"
+    return words.sentence(f'{air}, {water}', '')

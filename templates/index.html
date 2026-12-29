@@ -8,342 +8,575 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23bfe0ec'/><path d='M0 20q8-10 16 0t16 0v12H0z' fill='%2314587a'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;750&display=swap" rel="stylesheet">
+<!-- "print" until it lands, so a slow connection never holds the page up -->
+<link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
+  /* The page is one picture: sky, the sea's surface, the last two days in the water under it, then the seabed. */
+  @property --sky-1 { syntax: '<color>'; inherits: true; initial-value: #6fbcdc; }
+  @property --sky-2 { syntax: '<color>'; inherits: true; initial-value: #b4dfec; }
+  @property --sky-3 { syntax: '<color>'; inherits: true; initial-value: #eef8f5; }
+  @property --far { syntax: '<color>'; inherits: true; initial-value: #5aa7bf; }
+  @property --mid { syntax: '<color>'; inherits: true; initial-value: #2f7f9d; }
+  @property --sea { syntax: '<color>'; inherits: true; initial-value: #125474; }
+  @property --rock { syntax: '<color>'; inherits: true; initial-value: #f2e3c4; }
   :root {
     color-scheme: light dark;
-    --page: #edf3f4; --surface: #fff; --ink: #0e2a38; --soft: #4a6572; --line: #d3dfe3; --quiet: #c3d1d6;
-    --good: #0b8a7a; --good-fill: #08786a; --on-good: #fff;
-    --maybe: #d9930d; --maybe-fill: #fbebc6; --on-maybe: #3d2a00;
-    --bad: #c2503a; --wave: #2f6fb3; --land: #dfe5da; --night: rgba(14, 42, 56, .055);
-    --sea-1: #1c6686; --sea-2: #0f4460;
+    --page: #eef3f2; --ink: #0c2838; --soft: #455e6b; --line: #d2dddf; --land: #dbe3d3; --water: #c9e0e8; --tick: #0b7f63; --cross: #c2402c; --streak: rgba(12, 60, 84, .5); --shoal: #4f8ea8;
+    --foam: #eef8fa; --mist: #9dbfce; --hair: rgba(176, 218, 233, .17);
+    --good: #35c88b; --maybe: #f1b23c; --bad: #ee5f47; --wave: #5cb8e4;
   }
   @media (prefers-color-scheme: dark) {
-    :root {
-      --page: #0a1c2a; --surface: #10273a; --ink: #e8f1f4; --soft: #a3b9c4; --line: #23435a; --quiet: #3a586d;
-      --good: #1fa892; --good-fill: #1fa892; --on-good: #05231e;
-      --maybe: #c2960f; --maybe-fill: #4a3b0c; --on-maybe: #fbe9b7;
-      --bad: #c9425a; --wave: #4a8fd6; --land: #1d3a48; --night: rgba(0, 0, 0, .2);
-      --sea-1: #174f6b; --sea-2: #0c3149;
-    }
+    :root { --page: #051521; --ink: #e8f1f4; --soft: #9fb6c1; --line: #17364a; --land: #1a3646; --water: #0b2537; --tick: #35c88b; --cross: #ee6d57; --streak: rgba(190, 228, 240, .6); --shoal: #0c2a3d; }
   }
   * { box-sizing: border-box; margin: 0; }
-  body { background: var(--page); color: var(--ink); font: 400 17px/1.45 "Atkinson Hyperlegible Next", "Segoe UI", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
-  :focus-visible { outline: 3px solid var(--wave); outline-offset: 2px; }
-  h2 { font-size: 19px; line-height: 1.25; font-weight: 750; }
+  html { overflow-y: scroll; }
+  body {
+    --on-sky: #0a2a3b; --face: rgba(255, 255, 255, .5); --dot: #fff; --l-clean: #077a55; --l-soso: #a86500; --l-messy: #c7371f;
+    --sky-1: #6fbcdc; --sky-2: #b4dfec; --sky-3: #eef8f5; --far: #5aa7bf; --mid: #2f7f9d; --sea: #125474; --rock: #f2e3c4;
+    background: var(--page); color: var(--ink); font: 400 16px/1.45 "Mona Sans", "Segoe UI", system-ui, sans-serif; -webkit-text-size-adjust: 100%;
+    transition: --sky-1 .5s, --sky-2 .5s, --sky-3 .5s, --far .5s, --mid .5s, --sea .5s, --rock .5s;
+  }
+  body.dawn { --sky-1: #8fb4d6; --sky-2: #f0c9bd; --sky-3: #ffe6c4; --far: #7ba3b4; --mid: #3d7690; --sea: #15506e; --rock: #f6d3ae; }
+  body.dusk { --sky-1: #8a9fcb; --sky-2: #f0b29a; --sky-3: #ffdca4; --far: #8593ab; --mid: #3f6683; --sea: #14465f; --rock: #eebb92; }
+  body.night { --sky-1: #030d18; --sky-2: #0a2439; --sky-3: #1a4560; --far: #143c55; --mid: #0f3249; --sea: #0c2b40; --rock: #3c5668;
+    --on-sky: #f0f7f9; --face: rgba(220, 240, 248, .08); --dot: #0a2439; --l-clean: #35c88b; --l-soso: #f1b23c; --l-messy: #ee5f47; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+  :focus-visible { outline: 3px solid var(--wave); outline-offset: 3px; }
+  h1, h2 { font-stretch: 108%; font-weight: 700; letter-spacing: -.015em; }
+  h2 { font-size: 18px; line-height: 1.3; }
   .soft { color: var(--soft); }
 
-  /* ── Now. The sky follows the time of day. ── */
-  .top { --sky-1: #a9d6ea; --sky-2: #e6f3f5; --on-sky: #0e2a38; color: var(--on-sky); background: linear-gradient(var(--sky-1), var(--sky-2) 85%); overflow: hidden; }
-  .top.dawn { --sky-1: #b9d3e6; --sky-2: #fbdcc3; }
-  .top.night { --sky-1: #0a1b30; --sky-2: #2b4c6b; --on-sky: #f1f7f9; }
-  .bar { display: flex; justify-content: space-between; gap: 16px; padding-top: 14px; font-weight: 600; font-size: 15px; }
-  .bar span { font-weight: 400; }
-  .lead { display: grid; grid-template-columns: 1.15fr 1fr; gap: 40px; align-items: end; padding-top: 26px; }
-  h1 { font-size: clamp(29px, 4.4vw, 46px); line-height: 1.08; letter-spacing: -.02em; font-weight: 750; text-wrap: balance; }
-  .lead p { margin-top: 8px; font-size: 18px; line-height: 1.35; }
-  .facts { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 18px; }
-  .fact .k { font-size: 15px; }
-  .fact .v { font-size: 34px; line-height: 1.15; font-weight: 750; letter-spacing: -.015em; display: flex; align-items: center; gap: 5px; white-space: nowrap; }
-  .fact .v small { font-size: 17px; font-weight: 600; align-self: flex-end; padding-bottom: 4px; }
-  .fact .d { font-size: 15px; line-height: 1.3; }
-  #scene { display: block; width: 100%; margin-top: 4px; }
-  .swellmove { animation: roll var(--beat, 10s) linear infinite; }
+  /* ── Sky: what's happening now, or at the hour you're pointing at ── */
+  .sky { position: relative; color: var(--on-sky); background: linear-gradient(var(--sky-1), var(--sky-2) 58%, var(--sky-3) 94%); overflow: hidden; transition: color .4s; }
+  .sky::before { content: ""; position: absolute; inset: 0 0 30%; opacity: 0; transition: opacity .6s; background-size: 340px 190px;
+    background-image: radial-gradient(1.2px 1.2px at 30px 40px, #fff, transparent), radial-gradient(1px 1px at 110px 96px, #cfe6f0, transparent), radial-gradient(1.5px 1.5px at 190px 26px, #fff, transparent), radial-gradient(1px 1px at 250px 128px, #dff0f7, transparent), radial-gradient(1.1px 1.1px at 310px 70px, #fff, transparent), radial-gradient(1px 1px at 70px 160px, #cfe6f0, transparent); }
+  .night .sky::before { opacity: .75; }
+  .sky > * { position: relative; }
+  .wait .read { visibility: hidden; } .wait .water > *, .wait main > :not(.water) { display: none; } .wait .water { min-height: 75vh; }
+  .bar { display: flex; justify-content: space-between; gap: 16px; padding-top: 16px; font-size: 14px; }
+  .bar b { font-weight: 600; }
+  .lead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px; align-items: center; padding-top: 14px; }
+  h1 { font-size: clamp(27px, 3.75vw, 46px); line-height: 1.06; letter-spacing: -.028em; text-wrap: balance; }
+  .say p { margin-top: 12px; font-size: 17px; line-height: 1.42; max-width: 46ch; text-wrap: pretty; }
+  .read { display: flex; align-items: center; gap: 24px; }
+  #dial { width: 184px; height: 184px; flex: none; display: block; }
+  #dial text { font-family: inherit; fill: currentColor; text-anchor: middle; }
+  #needle { transition: transform .35s cubic-bezier(.3, 1.3, .5, 1); }
+  .facts { position: relative; width: 216px; }
+  .facts .when { font-size: 14px; line-height: 26px; margin-bottom: 7px; white-space: nowrap; } .when b { font-weight: 400; }
+  .facts dl { display: grid; grid-template-columns: auto 1fr; grid-auto-flow: dense; gap: 0 8px; align-items: baseline; }
+  #play { position: absolute; top: 0; right: 0; font: 600 13px/1 inherit; font-family: inherit; color: inherit; background: var(--face); border: 0; border-radius: 13px; padding: 0 11px 0 9px; height: 26px; cursor: pointer; white-space: nowrap; }
+  #play::before { content: ""; display: inline-block; width: 8px; height: 9px; margin-right: 6px; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+  #play.on::before { clip-path: none; height: 8px; }
+  .facts dt, .facts dd { margin: 0; font-size: 14.5px; white-space: nowrap; } .facts dt { font-weight: 600; }
+  .facts dd.big { grid-column: 1 / -1; margin-bottom: 8px; font-size: 28px; line-height: 1.1; font-weight: 700; font-stretch: 104%; letter-spacing: -.025em; }
+  #scene { display: block; width: 100%; margin-top: 2px; }
+  #scene .roll { animation: roll var(--beat, 10s) linear infinite; }
+  #scene .roll.slow { animation-duration: calc(var(--beat, 10s) * 1.7); }
   @keyframes roll { to { transform: translateX(calc(var(--len, 240) * -1px)); } }
-  @media (prefers-reduced-motion: reduce) { .swellmove { animation: none; } }
+  #sun, #moon { opacity: 0; transition: opacity .5s, transform .4s; }
+  #crest { transform: translateY(calc((var(--floor) - 2 * var(--amp)) * 1px)); transition: transform .5s; }
 
-  /* ── The snapshot: three days in words, then the same three days drawn underneath ── */
-  .board { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 22px; }
-  .day { padding: 0 20px 14px 0; font-size: 16px; }
-  .day p { margin-top: 3px; line-height: 1.42; }
-  #plot { grid-column: 1 / -1; min-width: 0; position: relative; touch-action: pan-y; cursor: crosshair; }
-  #plot svg { display: block; width: 100%; }
-  #plot text { font-family: inherit; fill: var(--soft); font-size: 13px; paint-order: stroke; stroke: var(--page); stroke-width: 3px; stroke-linejoin: round; }
-  #plot text.t { fill: var(--ink); font-weight: 750; font-size: 15px; }
-  #tip { position: absolute; top: 0; width: 214px; padding: 10px 12px; border-radius: 10px; background: var(--ink); color: var(--page); font-size: 15px; line-height: 1.35; pointer-events: none; }
-  #tip b { display: block; font-weight: 750; }
-  .key { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 15px; margin-top: 10px; color: var(--soft); }
-  .key span { display: inline-flex; align-items: center; gap: 7px; }
-  .dot { width: 13px; height: 13px; border-radius: 4px; flex: none; } .dash { width: 18px; border-top: 2px solid var(--ink); }
-  .dot.clean { background: var(--good); } .dot.soso { background: var(--maybe); } .dot.messy { background: var(--bad); }
-  .later { grid-column: 1 / -1; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
-  .later b { font-weight: 750; }
+  /* ── Water: two days as measured, one as forecast ── */
+  .water { position: relative; overflow: hidden; padding-bottom: 34px; color: var(--foam); background: linear-gradient(var(--sea), #0b3148 130px, #08273b 60%, #061d2d); }
+  #plot { position: relative; padding: 10px 0 4px; touch-action: pan-y; cursor: crosshair; outline-offset: 10px; }
+  #plot svg { display: block; width: 100%; overflow: visible; }
+  #plot text { font-family: inherit; fill: var(--mist); font-size: 12.5px; }
+  #plot text.name { fill: var(--foam); font-weight: 600; font-size: 13.5px; }
+  #plot .halo { paint-order: stroke; stroke: #0a2c42; stroke-width: 4px; stroke-linejoin: round; }
+  #dark { position: absolute; inset: 0 calc(50% - 50vw); pointer-events: none; -webkit-mask-image: linear-gradient(transparent, #000 70px, #000 calc(100% - 90px), transparent); mask-image: linear-gradient(transparent, #000 70px, #000 calc(100% - 90px), transparent); }
+  .lane { position: relative; } .lane + .lane { margin-top: 16px; }
+  .cap { position: relative; display: flex; align-items: baseline; gap: 4px 14px; min-height: 28px; }
+  .cap p { font-size: 15px; line-height: 1.35; color: var(--mist); flex: 1; } .cap p, .cap .key { transition: opacity .15s; }
+  .scrub .cap p, .scrub .cap .key { opacity: .12; }
+  .key { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--mist); }
+  .key span { display: inline-flex; align-items: center; gap: 6px; }
+  .key b { font-weight: inherit; } .key i { width: 4px; height: 12px; border-radius: 2px; background: currentColor; } .key i.line { width: 16px; height: 2px; }
+  .chip { position: absolute; left: 0; bottom: 3px; padding: 2px 9px; border-radius: 6px; background: var(--foam); color: #0a2a3b; font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; display: flex; align-items: center; gap: 6px; pointer-events: none; z-index: 2; }
+  .chip[hidden] { display: none; }
+  #cur { position: absolute; top: 34px; bottom: 0; width: 1px; background: var(--foam); pointer-events: none; }
+  #later { margin-top: 12px; font-size: 15px; color: var(--mist); }
 
-  /* ── Wind map ── */
-  .bay { display: grid; grid-template-columns: minmax(0, 340px) 1fr; gap: 36px; margin-top: 44px; align-items: center; }
-  #map { --water: #cfe3ea; border-radius: 14px; background: var(--water); display: block; width: 100%; }
-  #map text { font-family: inherit; fill: var(--ink); font-size: 17px; paint-order: stroke; stroke: var(--water); stroke-width: 4px; stroke-linejoin: round; }
-  #map text.place { fill: var(--soft); font-size: 15px; } #map .onland text { stroke: var(--land); }
-  @media (prefers-color-scheme: dark) { #map { --water: #0d2436; } }
-  .stations { list-style: none; padding: 0; margin-top: 8px; } .stations li { padding: 10px 0; } .stations b { font-weight: 750; }
-
-  /* ── Tucked away ── */
-  .more { margin-top: 40px; border-top: 1px solid var(--line); }
-  details { border-bottom: 1px solid var(--line); } summary { cursor: pointer; font-weight: 600; padding: 14px 0; } details > div { padding-bottom: 20px; }
-  .needs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; } .needs h3 { font-size: 17px; font-weight: 750; }
+  /* ── Seabed: the map, and everything tucked away ── */
+  .bay { position: relative; }
+  .chart { position: relative; height: 540px; overflow: hidden; background: var(--water); -webkit-mask-image: linear-gradient(#000 92%, transparent); mask-image: linear-gradient(#000 92%, transparent); }
+  .chart > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #flow { -webkit-mask-image: linear-gradient(90deg, #000 45%, rgba(0, 0, 0, .3) 72%); mask-image: linear-gradient(90deg, #000 45%, rgba(0, 0, 0, .3) 72%); }
+  #bed { position: absolute; top: -3px; left: 0; width: 100%; height: 55px; }
+  .around { position: absolute; inset: 40px 0 80px; display: flex; align-items: center; text-shadow: 0 0 3px var(--water), 0 0 3px var(--water), 0 0 5px var(--water), 0 0 5px var(--water); } .around .wrap { width: 100%; display: flex; justify-content: flex-end; }
+  .chart text { font-family: inherit; fill: var(--ink); font-size: 18px; font-weight: 700; paint-order: stroke; stroke: var(--water); stroke-width: 5px; stroke-linejoin: round; }
+  .chart .onland text { stroke: var(--land); }
+  .chart text.place { fill: var(--soft); font-size: 14.5px; font-weight: 400; }
+  .stations { border-collapse: collapse; margin-top: 12px; }
+  .stations td { padding: 11px 24px 11px 0; border-top: 1px solid color-mix(in srgb, var(--ink) 15%, transparent); vertical-align: middle; } .stations tr:first-child td { border: 0; }
+  .stations b { font-weight: 700; } .stations svg { display: block; }
+  .more { margin-top: 8px; border-top: 1px solid var(--line); }
+  details { border-bottom: 1px solid var(--line); } summary { cursor: pointer; font-weight: 600; padding: 15px 0; } details > div { padding-bottom: 22px; }
+  .needs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; margin-top: 16px; } .needs h3 { font-size: 16px; font-weight: 700; }
   .needs ul { list-style: none; padding: 0; margin-top: 6px; }
-  .needs li { display: grid; grid-template-columns: 24px 1fr; padding: 5px 0; line-height: 1.35; } .needs li svg { width: 17px; height: 17px; margin-top: 3px; }
-  .needs li span span { display: block; color: var(--soft); font-size: 15px; } .needs p { margin-top: 6px; font-size: 16px; }
-  dl { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px 40px; } dt { font-weight: 750; } dd { margin: 0; color: var(--soft); max-width: 48ch; }
+  .needs li { display: grid; grid-template-columns: 24px 1fr; padding: 5px 0; line-height: 1.35; } .needs li svg { width: 16px; height: 16px; margin-top: 3px; }
+  .needs li span span { display: block; color: var(--soft); font-size: 14.5px; } .needs p { margin-top: 6px; font-size: 15px; }
+  .words { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px 40px; } .words dt { font-weight: 700; } .words dd { margin: 0; color: var(--soft); max-width: 50ch; }
   .scroll { overflow: auto; max-height: 420px; }
-  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 15px; white-space: nowrap; }
-  th, td { text-align: left; padding: 6px 14px 6px 0; border-top: 1px solid var(--line); } th { font-weight: 600; border: 0; position: sticky; top: 0; background: var(--page); }
-  footer { margin: 28px 0 40px; color: var(--soft); font-size: 15px; } footer a { color: inherit; }
+  #table table { border-collapse: collapse; width: 100%; font-size: 14.5px; white-space: nowrap; }
+  #table th, #table td { text-align: left; padding: 6px 14px 6px 0; border-top: 1px solid var(--line); } #table th { font-weight: 600; border: 0; position: sticky; top: 0; background: var(--page); }
+  footer { margin: 28px 0 40px; color: var(--soft); font-size: 14.5px; } footer a { color: inherit; }
 
-  @media (max-width: 760px) {
+  @media (max-width: 860px) { .lead { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
+  @media (max-width: 700px) {
     .wrap { padding: 0 16px; }
-    .bar { padding-top: 10px; font-size: 14px; }
-    .lead { grid-template-columns: 1fr; gap: 14px; padding-top: 14px; } .lead p { font-size: 16px; margin-top: 6px; }
-    .facts { gap: 10px; } .fact .v { font-size: 27px; } .fact .v small { font-size: 15px; padding-bottom: 3px; } .fact .k, .fact .d { font-size: 14px; }
-    .board { grid-template-columns: 1fr; margin-top: 14px; }
-    .day { padding: 0 0 8px; font-size: 15.5px; } .day h2 { font-size: 17px; }
-    .day.today { order: -1; } .day.yesterday, .day.tomorrow { order: 2; padding-top: 12px; } .later { order: 3; margin-top: 8px; font-size: 15.5px; } .key { order: 1; font-size: 14px; }
-    #plot { order: 0; } #plot text { font-size: 12px; } #plot text.t { font-size: 14px; } #tip { width: 178px; font-size: 14px; }
-    .bay, .needs, dl { grid-template-columns: 1fr; gap: 20px; } .bay { margin-top: 32px; }
+    .bar { padding-top: 12px; font-size: 13.5px; } .lead { gap: 16px; padding-top: 12px; }
+    .say p { font-size: 15.5px; margin-top: 8px; }
+    .read { gap: 14px; } #dial { width: clamp(118px, 39vw, 146px); height: auto; margin-left: -6px; }
+    .facts { flex: 1; width: auto; min-width: 0; } .facts .when { margin-bottom: 5px; } .facts .when, .facts dt, .facts dd { font-size: 13.5px; } .facts dd.big { font-size: 22px; margin-bottom: 7px; }
+    .cap { flex-wrap: wrap; } .cap h2 { flex: 1; } .cap p { flex: 1 0 100%; order: 2; font-size: 14.5px; margin-bottom: 4px; text-wrap: balance; } .key .wide { display: none; } .chip { font-size: 13.5px; padding: 1px 7px; }
+    #plot text { font-size: 11.5px; } #plot text.name { font-size: 12.5px; }
+    .chart { height: 460px; } #flow { -webkit-mask-image: none; mask-image: none; } .around { position: static; text-shadow: none; } .around .wrap { display: block; }
+    .needs, .words { grid-template-columns: 1fr; gap: 20px; } .stations { width: 100%; } .stations td { padding-right: 14px; } .more { margin-top: 28px; }
   }
+  @media (max-width: 350px) { #play { width: 28px; padding: 0 0 0 10px; overflow: hidden; } #play::before { margin-right: 14px; } }
+  @media (prefers-reduced-motion: reduce) { #play { display: none; } *, *::before { animation: none !important; transition: none !important; } }
 </style>
 </head>
-<body>
-<header class="top" id="top">
+<body class="wait{{ ' night' if night }}">
+<header class="sky">
   <div class="wrap">
-    <div class="bar"><div>Hawke's Bay surf</div><span id="fresh"></span></div>
+    <div class="bar"><b>Hawke's Bay surf</b><span id="fresh"></span></div>
     <div class="lead">
-      <div><h1 id="title">Checking the water…</h1><p id="detail"></p></div>
-      <div class="facts" id="facts"></div>
+      <div class="say"><h1 id="title">Checking the water…</h1><p id="detail"></p></div>
+      <div class="read">
+        <svg id="dial" viewBox="-108 -108 216 216" role="img" aria-label="Wind direction"></svg>
+        <div class="facts"><div class="when"><b id="when">Now</b><button id="play" hidden>Play 2 days</button></div><dl id="facts"></dl></div>
+      </div>
     </div>
   </div>
   <svg id="scene" role="img" aria-label=""></svg>
 </header>
 
-<main class="wrap">
-  <section class="board" aria-label="Yesterday, today and tomorrow">
-    <div class="day yesterday"><h2>Yesterday</h2><p id="yesterday"></p></div>
-    <div class="day today"><h2>Today</h2><p id="today"></p></div>
-    <div class="day tomorrow"><h2>Tomorrow's forecast</h2><p id="tomorrow"></p></div>
-    <div id="plot" tabindex="0" role="slider" aria-label="Hour" aria-valuemin="0" aria-valuemax="71"></div>
-    <div class="key">
-      <span><i class="dot clean"></i>Clean wind, or a beach with potential</span><span><i class="dot soso"></i>So-so, or maybe</span><span><i class="dot messy"></i>Messy wind</span>
-      <span><i class="dash"></i>Wind forecast the day before</span><span>Faded is still to come. A beach with no colour is not likely.</span>
+<main>
+  <div class="water">
+    <div class="wrap">
+      <section id="plot" tabindex="0" role="slider" aria-label="Look back two days, or a day ahead" aria-valuemin="0" aria-valuemax="71" aria-valuenow="47">
+        <div id="dark"></div>
+        <div class="lane"><svg id="axis" aria-hidden="true"></svg><div class="chip" id="c-time" hidden></div></div>
+        <div class="lane"><div class="cap"><h2>Wind</h2><p id="s-wind"></p>
+          <div class="key"><span><i style="background:var(--good)"></i>Clean</span><span><i style="background:var(--maybe)"></i>So-so</span><span><i style="background:var(--bad)"></i>Messy</span></div>
+          <div class="chip" id="c-wind" hidden></div></div><svg id="wind" aria-hidden="true"></svg></div>
+        <div class="lane"><div class="cap"><h2>Swell</h2><p id="s-swell"></p>
+          <div class="key"><span><i style="background:var(--wave)"></i>Port buoy</span><span><i class="line"></i><b>On the beach<b class="wide"> at Ocean Beach, by the forecast</b></b></span></div>
+          <div class="chip" id="c-swell" hidden></div></div><svg id="swell" aria-hidden="true"></svg></div>
+        <div class="lane"><div class="cap"><h2>Tide</h2><p id="s-tide"></p><div class="chip" id="c-tide" hidden></div></div><svg id="tide" aria-hidden="true"></svg></div>
+        <div class="lane"><div class="cap"><h2>Beaches</h2><p id="s-beach"></p></div><svg id="beach" aria-hidden="true"></svg></div>
+        <div id="cur" hidden></div>
+      </section>
+      <p id="later"></p>
     </div>
-    <p class="later" id="later"></p>
-  </section>
+  </div>
 
   <section class="bay">
-    <svg id="map" viewBox="0 0 440 540" role="img" aria-label="Map of live wind around Hawke's Bay"></svg>
-    <div><h2>Wind around the bay now</h2><ul class="stations" id="stations"></ul></div>
+    <div class="chart">
+      <svg id="map" role="img" aria-label="Map of live wind around Hawke's Bay"></svg><canvas id="flow" aria-hidden="true"></canvas><svg id="labels" aria-hidden="true"></svg>
+    </div>
+    <svg id="bed" viewBox="0 0 1200 52" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H1200V40C1050 56 850 30 700 34S400 56 260 42 90 34 0 44Z" fill="var(--shoal)"/><path d="M0 0H1200V26C1080 40 960 20 820 22S560 46 420 36 160 14 0 30Z" fill="#061d2d"/></svg>
+    <div class="around"><div class="wrap"><div><h2>Wind around the bay now</h2><table class="stations" id="stations"></table></div></div></div>
   </section>
 
-  <section class="more">
-    <details><summary>How the beaches are rated</summary><div>
-      <p class="soft">Rough local rules, ticked against right now. Potential: everything is there. Maybe: one thing is off. They can't see sandbars, so it's a reason to look, not a promise.</p>
-      <div class="needs" id="needs" style="margin-top:14px"></div></div></details>
-    <details><summary>What the words mean</summary><div><dl>
-      <div><dt>Clean wind</dt><dd>Light, or blowing off the land (offshore). It smooths the water and holds waves up. Wind off the sea makes them messy.</dd></div>
-      <div><dt>Seconds apart</dt><dd>The gap between waves. Under 7 is chop, 10 has some push, 12 or more is strong.</dd></div>
-      <div><dt>Swell size</dt><dd>What the port buoy measures, chop included. The buoy sits inside the bay, so it misses most south swell. The dashed line is the forecast's guess for Ocean Beach.</dd></div>
-      <div><dt>Wind forecast the day before</dt><dd>Where the bars sit under the line, the day turned out calmer than forecast. The port usually reads a couple of knots over it.</dd></div>
-    </dl></div></details>
-    <details><summary>Every hour as numbers</summary><div class="scroll" id="table"></div></details>
-  </section>
-
-  <footer>Live readings: Napier Port, Hawke's Bay Regional Council and <a href="https://holfuy.com/en/weather/151">Holfuy (Te Mata ridge)</a>. Tides: LINZ. Forecast: Open-Meteo. Coastline: © OpenStreetMap contributors.</footer>
+  <div class="wrap">
+    <section class="more">
+      <details><summary>How the beaches are rated</summary><div>
+        <p class="soft">Rough local rules, ticked against right now. Potential: everything is there. Maybe: one thing is off. They can't see sandbars, so it's a reason to look, not a promise.</p>
+        <div class="needs" id="needs"></div></div></details>
+      <details><summary>What the words mean</summary><div><dl class="words">
+        <div><dt>Wind direction</dt><dd>Where the wind comes from. North is 0°, east 90°, south 180°, west 270°. The arrows point the way it's blowing.</dd></div>
+        <div><dt>Clean, so-so, messy</dt><dd>Clean is 8 knots or less, or a southwest to northwest wind up to 20. That blows off the land and holds waves up. Wind off the sea makes them messy.</dd></div>
+        <div><dt>Seconds apart</dt><dd>The gap between waves. Under 8 is chop, 10 has some push, 12 or more is groundswell that has come a long way. The brighter the bar, the longer the gap.</dd></div>
+        <div><dt>Size on the beach</dt><dd>A rough guess at how tall waves stand up at Ocean Beach, from the forecast. Longer gaps make bigger waves, so 0.4 m at the buoy can still be close to a metre on the beach. The buoy sits inside the bay and misses most south swell.</dd></div>
+      </dl></div></details>
+      <details><summary>Every hour as numbers</summary><div class="scroll" id="table"></div></details>
+    </section>
+    <footer>Live readings: Napier Port, Hawke's Bay Regional Council and <a href="https://holfuy.com/en/weather/151">Holfuy (Te Mata ridge)</a>. Tides: LINZ. Forecast: Open-Meteo. Coastline: © OpenStreetMap contributors.</footer>
+  </div>
 </main>
 
 <script>
 const COAST = {{ coast|tojson }};
-const $ = id => document.getElementById(id);
-const n = (v, d = 0) => v == null ? '–' : Number(v).toFixed(d);
+const $ = id => document.getElementById(id), still = matchMedia('(prefers-reduced-motion: reduce)');
+const n = (v, d = 0) => v == null ? '–' : (Math.floor(v * 10 ** d + .5) / 10 ** d).toFixed(d);      // the same as rounded() in rules.py
+const f = v => v.toFixed(1);
+const whole = s => s.replace(/–/g, '\u2060–\u2060');      // keep '6–9am' on one line
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
-const hourName = h => h === 0 ? '12am' : h === 12 ? 'noon' : h < 12 ? h + 'am' : h - 12 + 'pm';
-const clock = s => new Date(s).toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit', timeZone: 'Pacific/Auckland' }).replace(' ', '').toLowerCase();
+const NAMES = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'], LETTERS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const compass = deg => deg == null ? '' : `${cap(NAMES[Math.round(deg / 45) % 8])} ${Math.round(deg) % 360}°`;
+const knots = v => v < .5 ? 'no wind' : `${n(v)} knot${n(v) === '1' ? '' : 's'}`;
+const hourName = h => h === 0 ? 'midnight' : h === 12 ? 'noon' : h < 12 ? h + 'am' : h - 12 + 'pm';
+const clock = s => new Date(s).toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit', timeZone: 'Pacific/Auckland' }).replace(/\s/g, '').toLowerCase();
 const ago = s => { const m = Math.max(0, Math.round((Date.now() - new Date(s)) / 6e4)); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 120 ? '1 hour ago' : `${Math.floor(m / 60)} hours ago`; };
 const COLOUR = { clean: 'var(--good)', soso: 'var(--maybe)', messy: 'var(--bad)', cooking: 'var(--good)', maybe: 'var(--maybe)' };
-const RATING = { cooking: 'Potential', maybe: 'Maybe' };
-const LEVEL = { clean: 'clean', soso: 'so-so', messy: 'messy' };
-const DAYS = ['Yesterday', 'Today', 'Tomorrow'];
-// Wind directions are where it comes FROM; arrows point where it's GOING.
-const arrow = (deg, size) => deg == null ? '' : `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(${deg + 180}deg);flex:none"><path d="M12 2l7 9h-4.600v11H9.600V11H5z" fill="currentColor"/></svg>`;
+const LEVEL = { clean: 'clean', soso: 'so-so', messy: 'messy' }, RATING = { cooking: 'Potential', maybe: 'Maybe' };
+// The longer the gap between waves, the brighter: 8 seconds, 11, then 15 and up.
+const SHADES = [[8, [52, 125, 172]], [11, [84, 178, 224]], [15, [203, 243, 252]]];
+const shade = p => { if (!p) return '#40687f'; const i = p < 11 ? 0 : 1, [a, from] = SHADES[i], [b, to] = SHADES[i + 1], k = Math.max(0, Math.min(1, (p - a) / (b - a))); return `rgb(${from.map((v, j) => Math.round(v + (to[j] - v) * k)).join(' ')})`; };
+// Wind directions are where it comes FROM; arrows point the way it's GOING.
+const DART = 'M0-11 6.500 3.500 1.700 1.200V11H-1.700V1.200L-6.500 3.500Z';
+const arrow = (deg, size, fill = 'currentColor') => deg == null ? '' : `<svg width="${size}" height="${size}" viewBox="-12 -12 24 24" aria-hidden="true"><path d="${DART}" transform="rotate(${deg + 180})" fill="${fill}"/></svg>`;
 
-let D = null, hour = null, timer = null;
+let playing = null, ticks = [], D = null, T0 = 0, SPAN = 1, STEP = 30, spot = null, timer = null, spin = 0, drawn = 0;      // STEP: minutes to a bar
+const off = s => (new Date(s) - T0) / 6e4;        // minutes from the left edge of the picture
+const local = m => { const r = D.hours[Math.max(0, Math.min(D.hours.length - 1, Math.floor(m / 60)))].t; return { date: r.slice(0, 10), minute: +r.slice(11, 13) * 60 + ((m % 60) + 60) % 60 }; };
 const minutes = s => +s.slice(11, 13) * 60 + +s.slice(14, 16);
-// Position on the three-day axis, in hours from midnight at the start of yesterday.
-const at = s => { const i = D.hours.findIndex(r => r.t.slice(0, 10) === s.slice(0, 10)); return i < 0 ? null : i + minutes(s) / 60; };
+const dayNumber = date => Math.round(Date.UTC(...date.split('-').map((v, i) => v - (i === 1))) / 864e5);
+const weekday = date => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][(dayNumber(date) + 4) % 7];
+const dayName = date => ({ '-1': 'Yesterday', 0: 'Today', 1: 'Tomorrow' })[dayNumber(date) - dayNumber(D.now.slice(0, 10))] || weekday(date);
+const timeName = m => { const h = Math.floor(m / 60), r = Math.round(m % 60); return r ? `${h % 12 || 12}:${String(r).padStart(2, '0')}${h < 12 ? 'am' : 'pm'}` : hourName(h); };
 
-/* ── Now ─────────────────────────────────────────────────────────────────── */
-function drawTop() {
-  const m = minutes(D.now), [rise, down] = D.sun[1].map(minutes);
-  $('top').className = 'top ' + (m < rise - 30 || m > down + 30 ? 'night' : m < rise + 60 || m > down - 60 ? 'dawn' : '');
-  $('title').textContent = D.title;
-  $('detail').textContent = [D.detail, D.next].filter(Boolean).join(' ');
-  const last = D.health.last_reading;
-  $('fresh').textContent = !last ? 'No live readings right now' : `${D.health.health !== 'healthy' ? 'Readings paused, last one' : 'Updated'} ${ago(last)}`;
-  const w = D.waves, v = D.wind, t = D.tide;
-  const fact = (k, value, unit, extra, d) => `<div class="fact"><div class="k">${k}</div><div class="v">${value}<small>${unit}</small>${extra}</div><div class="d">${d}</div></div>`;
-  $('facts').innerHTML =
-    (w ? fact('Swell', n(w.height, 1), 'm', '', w.real ? `${n(w.period)} seconds, ${w.from}` : 'Just chop') : fact('Swell', '–', '', '', 'Buoy is quiet'))
-    + (v && v.speed != null ? fact('Wind', n(v.speed), 'knots', arrow(v.direction, 24), `${cap(v.from)}, ${LEVEL[v.level]}`) : fact('Wind', '–', '', '', 'No reading'))
-    + (t ? fact('Tide', n(t.height, 1), 'm', '', `${cap(t.next.type)} at ${clock(t.next.time)}`) : '');
-  for (const k of ['yesterday', 'today', 'tomorrow']) $(k).textContent = D.days[k] || 'No readings.';
-  $('later').innerHTML = D.later.map(d => `<b>${d.day}:</b> ${d.text}.`).join(' ');
-  drawScene();
+/* ── Everything known about one moment ───────────────────────────────────── */
+const barsEnd = () => Math.max(STEP, Math.ceil(off(D.now) / STEP) * STEP);
+const snap = m => m < barsEnd() ? Math.floor(Math.max(0, m) / STEP) * STEP + STEP / 2      // the middle of a bar, or an exact hour ahead
+  : 60 * Math.max(Math.ceil(barsEnd() / 60), Math.min(D.hours.length - 1, Math.round(m / 60)));
+const middle = list => { const s = list.filter(v => v).sort((a, b) => a - b); return s.length * 2 >= list.length ? s[s.length >> 1] : null; };
+// The buoy flips between the swell and the chop on top of it, so take the usual gap over a few hours.
+const gapAt = m => middle(D.swell_marks.filter(k => Math.abs(k[0] - m) <= 125).map(k => k[2]));
+const tideAt = m => { const i = m / 30, a = D.tide_curve[Math.floor(i)], b = D.tide_curve[Math.ceil(i)]; return a && b ? a.h + (b.h - a.h) * (i % 1) : null; };
+function moment(m) {
+  const live = m == null, at = live ? off(D.now) : m, L = local(at), next = D.tide_events.find(e => off(e.time) > at), r = D.hours[Math.min(D.hours.length - 1, Math.floor(at / 60))];
+  const v = { at, live, date: L.date, minute: L.minute, tide: tideAt(at), next };
+  if (live) {
+    if (D.wind && D.wind.speed != null) Object.assign(v, { kn: D.wind.speed, dir: D.wind.direction, level: D.wind.level });
+    if (D.waves) Object.assign(v, { height: D.waves.height, period: D.waves.period });
+  } else if (at < barsEnd()) {
+    const w = STEP === 60 ? [0, r.wind, r.wind_dir, r.level] : D.wind_marks.find(k => k[0] === at - STEP / 2);
+    const s = STEP === 60 ? r.height : (D.swell_marks.filter(k => Math.abs(k[0] - at) <= 45).sort((a, b) => Math.abs(a[0] - at) - Math.abs(b[0] - at))[0] || [])[1];
+    if (w) Object.assign(v, { kn: w[1], dir: w[2], level: w[3] });
+    Object.assign(v, { height: s, period: gapAt(at) });
+  } else Object.assign(v, { kn: r.wind, dir: r.wind_dir, level: r.level, height: r.height, period: r.period, ahead: true });
+  v.spots = r.spots;
+  v.when = live ? 'Now' : `${dayName(v.date)} ${timeName(Math.floor(v.minute / STEP) * STEP)}`;
+  return v;
 }
 
-// The sea is drawn to scale: wave height against a 1.75 m person, and one wave passes in the
-// real number of seconds. Messy wind roughens the surface.
-function drawScene() {
-  const W = document.documentElement.clientWidth, small = W < 760, S = small ? 34 : 46, H = small ? 84 : 124;
-  const w = D.waves, ht = w ? Math.min(w.height, 2.4) : 0, A = ht * S / 2, base = H - 10 - A, L = Math.max(small ? 180 : 240, Math.round(ht * S * 3));
-  const rough = D.wind && D.wind.level === 'messy' ? 2.2 : 0;
-  const path = (off, amp, y0) => {
-    let p = `M0 ${H + 2}`;
-    for (let x = 0; x <= W + L * 2; x += 6) {
-      const a = (x + off) / L * 2 * Math.PI, crest = 2 * Math.pow((Math.sin(a) + 1) / 2, 1.7) - 1;
-      p += `L${x} ${(y0 - amp * crest - rough * Math.sin(a * 9)).toFixed(1)}`;
-    }
-    return p + `V${H + 2}Z`;
+/* ── Sky ─────────────────────────────────────────────────────────────────── */
+function age() {
+  const last = D.health.last_reading;
+  $('fresh').textContent = !last ? 'Readings paused' : `${D.health.health !== 'healthy' ? 'Readings paused, last one' : 'Updated'} ${ago(last)}`;
+}
+function drawTop() {
+  $('title').textContent = D.title;
+  $('detail').textContent = whole([D.detail, D.next].filter(Boolean).join(' '));
+  age();
+  let g = '<circle r="80" fill="var(--face)"/><circle r="80" fill="none" stroke="currentColor" stroke-opacity=".18"/>';
+  for (let a = 0; a < 360; a += 15) g += `<path d="M0-${a % 45 ? 76 : 73}V-80" transform="rotate(${a})" stroke="currentColor" stroke-width="${a % 45 ? 1 : 2}" stroke-opacity="${a % 45 ? .45 : .8}"/>`;
+  ['N', 'E', 'S', 'W'].forEach((c, i) => { const r = 97, a = i * Math.PI / 2; g += `<text x="${f(Math.sin(a) * r)}" y="${f(-Math.cos(a) * r + 5)}" font-size="14" font-weight="700">${c}</text>`; });
+  $('dial').innerHTML = `${g}<g id="trail" fill="none" stroke="currentColor"></g><g id="needle"></g><text id="speed" y="9" font-size="42" font-weight="750" letter-spacing="-1.5"></text><text id="unit" y="27" font-size="12.5" font-weight="600"></text>`;
+}
+
+// Everything sized to the page: drawn on loading, and again whenever the width changes (a turned phone, a
+// resized window, a scrollbar turning up). A tab opened in the background has no width at first, so it waits.
+function fit() {
+  drawn = document.documentElement.clientWidth;
+  if (drawn < 100) return;
+  drawScene();
+  if (D) { drawPlot(); show(spot); frame(); flow(); } else sea(.5);      // just the sea, until the first readings land
+}
+new ResizeObserver(() => { if (document.documentElement.clientWidth !== drawn) fit(); }).observe(document.body);
+
+// The dial, the numbers beside it, the sky and the sea, for now or for any moment you point at.
+function show(m) {
+  const v = moment(m), [rise, down] = (D.sun.find(s => s[0].slice(0, 10) === v.date) || D.sun[0]).map(minutes);
+  document.body.className = v.minute < rise - 35 || v.minute > down + 35 ? 'night' : v.minute < rise + 70 ? 'dawn' : v.minute > down - 70 ? 'dusk' : 'day';
+  const calm = v.kn == null || v.dir == null || v.kn < .5;
+  if (!calm) spin += ((v.dir - spin) % 360 + 540) % 360 - 180;            // turn the short way round
+  $('needle').style.transform = `rotate(${spin}deg)`;
+  $('needle').innerHTML = calm ? '' : `<g fill="var(--l-${v.level})"><path d="M-2-78H2V-37H-2ZM-2 37H2V56L10 51 0 74-10 51-2 56Z"/><circle cy="-80" r="8.500" stroke="var(--dot)" stroke-width="2.500"/></g>`;
+  $('speed').textContent = v.kn == null ? '–' : n(v.kn); $('unit').textContent = v.kn == null ? '' : n(v.kn) === '1' ? 'knot' : 'knots';
+  // The last 8 hours trail off behind it, so you can see which way it has swung.
+  let trail = '', prev = null;
+  if (!v.ahead) for (const k of D.wind_marks) {
+    if (k[0] > v.at || k[0] < v.at - 480) continue;
+    if (k[1] < 1.5 || k[4] < .5) { prev = null; continue; }
+    const fresh = 1 - (v.at - k[0]) / 480;
+    if (prev != null) { const d = ((k[2] - prev) % 360 + 540) % 360 - 180, a = prev * Math.PI / 180, b = (prev + (Math.abs(d) < 1.5 ? 1.5 : d)) * Math.PI / 180;
+      if (Math.abs(d) < 120) trail += `<path d="M${f(80 * Math.sin(a))} ${f(-80 * Math.cos(a))}A80 80 0 0 ${d >= 0 ? 1 : 0} ${f(80 * Math.sin(b))} ${f(-80 * Math.cos(b))}" stroke-width="${f(1.5 + 7 * fresh)}" stroke-opacity="${(.1 + .7 * fresh).toFixed(2)}"/>`; }
+    prev = k[2];
+  }
+  $('trail').innerHTML = trail;
+  $('dial').setAttribute('aria-label', calm ? 'No wind' : `Wind from the ${compass(v.dir)}`);
+  const row = (name, big, rest) => `<dt>${name}</dt><dd class="big">${big}</dd><dd>${rest}</dd>`;
+  $('when').textContent = v.when + (v.ahead ? ', forecast' : '');
+  $('facts').innerHTML = (v.kn == null ? row('Wind', '–', 'no reading') : row('Wind', calm ? 'Calm' : compass(v.dir), `${knots(v.kn)}, ${LEVEL[v.level]}`))
+    + (v.height == null ? row('Swell', '–', 'no reading') : row('Swell', `${n(v.height, 1)} m`, v.period ? `${n(v.period)} seconds apart` : 'just chop'))
+    + (v.tide == null ? '' : row('Tide', `${n(v.tide, 1)} m`, v.next ? `${cap(v.next.type)} at ${clock(v.next.time)}` : ''));
+  sea(v.height);
+  heavens(v, rise, down);
+  return v;
+}
+
+// The sun comes up out of the sea here. The moon is lit the way it looks from this side of the world
+// (growing on the left, shrinking on the right), and only out when it would be up.
+function heavens(v, rise, down) {
+  if (!$('sun')) return;
+  const up = (v.minute - rise) / 60, days = ((T0 + v.at * 6e4) / 864e5 - 10962.76) / 29.530589, phase = days - Math.floor(days);   // since the new moon of 6 Jan 2000
+  $('sun').style.transform = `translateY(${f(Math.max(-1, Math.min(up, 1.6)) * -26 * SCALE / 44)}px)`;
+  $('sun').style.opacity = document.body.className === 'dawn' ? 1 : 0;
+  const full = -Math.cos(phase * 2 * Math.PI), out = Math.cos(((v.minute - (rise + down) / 2) / 1440 - phase) * 2 * Math.PI) > 0;
+  $('moon').style.opacity = document.body.className === 'night' && out ? 1 : 0;
+  $('lit').setAttribute('d', `M0-10A10 10 0 0 1 0 10A${f(Math.abs(full) * 10)} 10 0 0 ${full > 0 ? 1 : 0} 0-10Z`);
+  $('lit').setAttribute('transform', phase < .5 ? 'scale(-1 1)' : '');
+}
+
+// The sea is drawn to scale: wave height against a 1.75 m person, and one wave passes in the real
+// number of seconds.
+let SCALE = 46, amp = 0, surface = null, rising = 0;      // amp: half the height of the wave on screen now
+function sea(height) {
+  const el = $('scene'), to = Math.max(.8, Math.min(height || 0, 2.6) * SCALE / 2);
+  el.style.setProperty('--amp', to);
+  cancelAnimationFrame(rising);
+  const swell = () => {
+    amp = !amp || still.matches || Math.abs(to - amp) < .15 ? to : amp + (to - amp) * .16;
+    $('front').setAttribute('d', surface(amp));
+    if (amp !== to) rising = requestAnimationFrame(swell);
   };
-  const night = $('top').classList.contains('night'), hz = H - (small ? 38 : 54);
-  const px = small ? W - 92 : Math.min(W - 150, W / 2 + 430), feet = base + A, crestY = base - A, P = 1.75 * S / 100;
-  const cw = Math.min(W * .5, 520), ch = small ? 30 : 50;
-  const cliff = [[0, .98], [.1, .9], [.17, .96], [.26, .8], [.34, .86], [.42, .7], [.5, .74], [.58, .55], [.66, .6], [.73, .4], [.8, .42], [.86, .2], [.885, .02], [.905, .02], [.92, .24], [.935, .02], [.955, .02], [.965, .14], [.98, 0]];
-  const pt = cliff.map(([x, y]) => `${(x * cw).toFixed(1)} ${(hz - y * ch).toFixed(1)}`);
-  const shade = cliff.slice(0, 13).map(([x, y], i) => i % 2 ? '' : `M${(x * cw).toFixed(1)} ${(hz - y * ch + 4).toFixed(1)}l${cw * .035} ${ch * y * .75}`).join('');
+  swell();
+  const t = $('tall'); if (t) { t.textContent = height == null ? '' : `${n(height, 1)} m`; $('ruler').setAttribute('d', `M0 0h16M8 0V${f(Math.min(height || 0, 2.6) * SCALE)}M0 ${f(Math.min(height || 0, 2.6) * SCALE)}h16`); }
+}
+function drawScene() {
+  const W = drawn, small = W < 700, H = small ? 88 : 122; SCALE = small ? 34 : 44;
+  const w = D && D.waves, ht = w ? Math.min(w.height, 2.6) : 0, L = Math.max(small ? 170 : 250, Math.round(ht * SCALE * 3.2));
+  const wave = (shift, amp, y) => { let p = ''; for (let x = 0; x <= W + L * 2; x += 5) { const c = 2 * Math.pow((Math.sin((x + shift) / L * 2 * Math.PI) + 1) / 2, 1.8) - 1; p += `${x ? 'L' : 'M'}${x} ${(y - amp * c).toFixed(2)}`; } return p; };
+  const hz = H - (small ? 40 : 56), cw = Math.min(W * .52, 560), ch = small ? 30 : 50, px = small ? W - 88 : Math.min(W - 140, W / 2 + 420), P = 1.75 * SCALE / 100;
+  // Cape Kidnappers from the north: pale cliffs stepping down to the point, and the stacks off the end.
+  const top = [[0, .97], [.045, 1], [.075, .92], [.13, .96], [.155, .88], [.215, .92], [.245, .83], [.3, .86], [.325, .76], [.385, .79], [.41, .69], [.47, .72], [.495, .6], [.55, .64], [.575, .53], [.625, .55], [.65, .44], [.695, .47], [.72, .35], [.76, .37], [.785, .24], [.82, .26], [.845, .1], [.862, 0]];
+  const at = ([x, y]) => `${f(x * cw)} ${f(hz - y * ch)}`, cliff = `M0 ${hz}L${top.map(at).join('L')}V${hz}Z`;
+  const faces = top.slice(0, -1).map(([x, y], i) => i % 2 ? `M${at([x, y])}L${at(top[i + 1])}L${f((top[i + 1][0] + .012) * cw)} ${hz}H${f((x - .008) * cw)}Z` : '').join('');
+  const strata = [.24, .42, .6, .78].map(k => `M0 ${f(hz - ch * k)}L${f(cw * .86)} ${f(hz - ch * (k - .2))}`).join('');
   const el = $('scene');
   el.setAttribute('viewBox', `0 0 ${W} ${H}`); el.setAttribute('height', H);
   el.setAttribute('aria-label', w ? `Waves of ${n(w.height, 1)} metres drawn to scale beside a person 1.75 metres tall` : 'The sea off Cape Kidnappers');
+  el.style.setProperty('--floor', H - 9);
   document.documentElement.style.setProperty('--beat', `${w && w.period ? w.period : 8}s`);
   document.documentElement.style.setProperty('--len', L);
-  el.innerHTML = `
-    <path d="M0 ${hz}L${pt.join('L')}V${hz}Z" fill="${night ? '#51697c' : '#f0e4cb'}"/><path d="${shade}" stroke="${night ? '#3d566a' : '#d3bf9c'}" stroke-width="2" fill="none"/>
-    <rect y="${hz}" width="${W}" height="${H - hz}" fill="${night ? '#23516e' : '#5fa3ba'}"/>
-    <g class="swellmove"><path d="${path(90, A * .55, hz + 14)}" fill="${night ? '#1c4a67' : '#3b87a3'}"/></g>
-    <g class="swellmove"><path d="${path(0, A, base)}" fill="var(--sea-1)"/></g>
-    ${w ? `<ellipse cx="${px}" cy="${feet + 6}" rx="36" ry="8" fill="${night ? '#8b8674' : '#e8d7b3'}"/>
-    <g transform="translate(${px} ${feet + 2}) scale(${P})" fill="${night ? '#f1f7f9' : '#0e2a38'}">
-      <circle cx="0" cy="-92" r="7.5"/><path d="M-9-82Q0-86 9-82L12-52Q12-48 8-49L7-70 7-44 6-2Q6 0 1.500 0L0-38-1.500 0Q-6 0-6-2L-7-44-7-70-8-49Q-12-48-12-52Z"/>
-      <path d="M-17-98Q-9-72-9-44-9-14-17 0-25-14-25-44-25-72-17-98Z" fill="#f0b429"/></g>
-    <path d="M${px + 16} ${crestY}h18M${px + 16} ${feet}h18M${px + 25} ${crestY}V${feet}" fill="none" stroke="${night ? '#fff' : '#0e2a38'}" stroke-width="2"/>
-    <text x="${px + 40}" y="${(crestY + feet) / 2 + 5}" font-size="15" font-weight="750" fill="#fff" style="paint-order:stroke;stroke:rgba(8,40,58,.75);stroke-width:4px">${n(w.height, 1)} m</text>` : ''}`;
+  const light = cw + (px - cw) * .36;
+  surface = amp => `${wave(0, amp, H - 9 - amp)}V${H + 2}H0Z`; amp = 0;
+  el.innerHTML = `<defs><clipPath id="cape"><path d="${cliff}"/></clipPath></defs>
+    <g transform="translate(${f(light)} ${hz})"><g id="sun"><circle cy="${small ? 9 : 13}" r="${small ? 22 : 32}" fill="#fff" opacity=".25"/><circle cy="${small ? 9 : 13}" r="${small ? 9 : 13}" fill="#fff6df"/></g></g>
+    <g transform="translate(${f(light)} ${small ? 13 : 18}) scale(${small ? .8 : 1.1})"><g id="moon"><circle r="10" fill="#fff" opacity=".07"/><path id="lit" fill="#f4efdc"/></g></g>
+    <path d="${cliff}" fill="var(--rock)"/><g clip-path="url(#cape)"><path d="${faces}" fill="#6b4a22" opacity=".2"/><path d="${strata}" stroke="#6b4a22" stroke-opacity=".13" stroke-width="1.250"/></g>
+    <path d="M${at([.895, 0])}l${cw * .008}-${ch * .26} ${cw * .009} ${ch * .26}zM${at([.93, 0])}l${cw * .005}-${ch * .14} ${cw * .007} ${ch * .14}z" fill="var(--rock)"/>
+    <rect y="${hz}" width="${W}" height="${H - hz}" fill="var(--far)"/>
+    <g class="roll slow"><path d="${wave(110, small ? 3 : 4.5, hz + (small ? 12 : 17))}V${H + 2}H0Z" fill="var(--mid)" stroke="#fff" stroke-opacity=".2"/></g>
+    <g class="roll"><path id="front" fill="var(--sea)" stroke="#fff" stroke-opacity=".38" stroke-width="1.500"/></g>
+    ${w ? `<g transform="translate(${px} ${H - 7})"><ellipse rx="34" ry="6" cy="3" fill="#fff" opacity=".22"/>
+      <g transform="scale(${P})" fill="var(--on-sky)"><path d="M-17-98Q-9-72-9-44-9-14-17 0-25-14-25-44-25-72-17-98Z" fill="#f5b93a"/><path d="M-17-98V0" stroke="#fff" stroke-width="1.500" opacity=".7"/>
+      <circle cy="-92" r="7.500"/><path d="M-9-82Q0-86 9-82L12-52Q12-48 8-49L7-70 7-44 6-2Q6 0 1.500 0L0-38-1.500 0Q-6 0-6-2L-7-44-7-70-8-49Q-12-48-12-52Z"/></g></g>
+    <g id="crest"><g transform="translate(${px + 16} 0)"><path id="ruler" fill="none" stroke="var(--on-sky)" stroke-width="1.750"/><text id="tall" x="24" y="${f(Math.max(ht * SCALE / 2, 4) + 5)}" font-size="14.500" font-weight="700" fill="#fff" style="paint-order:stroke;stroke:var(--sea);stroke-width:5px;stroke-linejoin:round"></text></g></g>` : ''}`;
 }
 
-/* ── Three days in one picture ───────────────────────────────────────────── */
+/* ── The picture: two days back, one ahead ───────────────────────────────── */
+// A smooth line through points that never overshoots them.
+function smooth(p) {
+  if (p.length < 2) return '';
+  const d = p.slice(1).map((q, i) => (q[1] - p[i][1]) / (q[0] - p[i][0]));
+  const m = p.map((_, i) => i === 0 ? d[0] : i === p.length - 1 ? d[i - 1] : d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]));
+  return p.slice(1).reduce((s, q, i) => { const h = (q[0] - p[i][0]) / 3; return s + `C${f(p[i][0] + h)} ${f(p[i][1] + m[i] * h)} ${f(q[0] - h)} ${f(q[1] - m[i + 1] * h)} ${f(q[0])} ${f(q[1])}`; }, `M${f(p[0][0])} ${f(p[0][1])}`);
+}
+const pen = document.createElement('canvas').getContext('2d');
+const width = (text, size, weight = 400) => { pen.font = `${weight} ${size}px "Mona Sans", "Segoe UI", sans-serif`; return pen.measureText(text).width; };
+
 function drawPlot() {
-  const W = $('plot').clientWidth, small = W < 700, step = W / 72, x = h => h * step, H72 = D.hours;
-  const gap = small ? 1 : 2, bw = step - gap, live = at(D.now);
-  const bar = (h, top, bottom, fill, past) => { const rh = Math.max(bottom - top, 1.5), r = Math.min(small ? 1.5 : 4, rh, bw / 2), l = x(h) + gap / 2;
-    return `<path d="M${l} ${bottom}V${bottom - rh + r}q0-${r} ${r}-${r}h${bw - 2 * r}q${r} 0 ${r} ${r}V${bottom}Z" fill="${fill}" opacity="${past ? 1 : .5}"/>`; };
-  const grid = (y, label) => `<path d="M0 ${y}H${W}" stroke="var(--line)"/><text x="0" y="${y - 3}">${label}</text>`;
-  let y = 0, g = '';
-  if (small) { DAYS.forEach((d, i) => { g += `<text x="${x(i * 24 + 12)}" y="13" text-anchor="middle">${d}</text>`; }); y = 20; }
+  const W = $('plot').clientWidth, small = W < 640, x = m => m / SPAN * W, now = off(D.now), nx = x(now);
+  const put = (id, H, g) => { const el = $(id); el.setAttribute('viewBox', `0 0 ${W} ${H}`); el.setAttribute('height', H); el.innerHTML = g; };
+  STEP = small ? 60 : 30;      // a bar each half hour, or each hour on a phone
+  const slot = x(STEP), bw = slot * .68;
+  const bar = (m, y, base, fill) => { const h = Math.max(base - y, 2), r = Math.min(bw / 2, h, 2.5), l = x(m) + (slot - bw) / 2; return `<path d="M${f(l)} ${f(base)}V${f(base - h + r)}q0-${f(r)} ${f(r)}-${f(r)}h${f(bw - 2 * r)}q${f(r)} 0 ${f(r)} ${f(r)}V${f(base)}Z" fill="${fill}"/>`; };
+  const midnight = D.hours.map((r, h) => [r.t, h * 60]).filter(([t]) => t.slice(11, 13) === '00').map(([, m]) => m);
+  const rule = H => midnight.map(m => `<path d="M${f(x(m))} 0V${H}" stroke="var(--hair)"/>`).join('');
+  const nowLine = H => `<path d="M${f(nx)} 0V${H}" stroke="var(--foam)" stroke-opacity=".55" stroke-dasharray="1 3"/>`;
 
-  // Wind
-  const wh = small ? 70 : 90, wMax = Math.max(16, ...H72.flatMap(r => [r.wind || 0, r.expected || 0])) * 1.1, wb = y + 16 + wh, wy = v => wb - v / wMax * wh;
-  g += `<text class="t" x="0" y="${y + 14}">Wind</text>`;
-  for (let k = 10; k < wMax - 2; k += 10) g += grid(wy(k), k === 10 ? '10 knots' : k);
-  g += `<path d="M0 ${wb}H${W}" stroke="var(--quiet)"/>`;
-  let line = '', pen = false;
-  H72.forEach((r, h) => {
-    if (r.wind != null) g += bar(h, wy(r.wind), wb, COLOUR[r.wind_level], r.past);
-    if (r.expected == null) pen = false; else { line += `${pen ? 'L' : 'M'}${x(h).toFixed(1)} ${wy(r.expected).toFixed(1)}H${x(h + 1).toFixed(1)}`; pen = true; }
-  });
-  g += `<path d="${line}" fill="none" stroke="var(--surface)" stroke-width="3.500"/><path d="${line}" fill="none" stroke="var(--ink)" stroke-width="1.500"/>`;
-  for (let h = 1; h < 72; h += small ? 6 : 3) if (H72[h].wind_dir != null) g += `<g transform="translate(${x(h) + step / 2} ${wb + 12}) rotate(${H72[h].wind_dir + 180}) scale(${small ? .6 : .72})"><path d="M0-10l7 9H2.400v11h-4.800V-1H-7z" fill="var(--ink)" opacity="${H72[h].past ? 1 : .6}"/></g>`;
+  // Time: day names, a ribbon the colour of the sky, then the hours
+  const sky = [], dark = [];   // [minute, colour] and [minute, how dark]
+  D.sun.forEach(([rise, down]) => { const a = off(rise), b = off(down); sky.push([a - 45, '#1b4059'], [a, '#f2a78d'], [a + 70, '#b4e2ef'], [b - 70, '#b4e2ef'], [b, '#f0955b'], [b + 45, '#1b4059']); dark.push([a - 70, 1], [a + 40, 0], [b - 40, 0], [b + 70, 1]); });
+  const edge = (drawn - W) / 2;
+  $('dark').style.background = `linear-gradient(90deg, ${dark.map(([m, o]) => `rgba(1, 12, 22, ${o * .3}) ${f(edge + x(m))}px`).join(', ')})`;
+  let g = `<defs><linearGradient id="day" gradientUnits="userSpaceOnUse" x1="${f(x(sky[0][0]))}" x2="${f(x(sky[sky.length - 1][0]))}">${sky.map(([m, c]) => `<stop offset="${((m - sky[0][0]) / (sky[sky.length - 1][0] - sky[0][0])).toFixed(4)}" stop-color="${c}"/>`).join('')}</linearGradient></defs><rect y="24" width="${W}" height="6" rx="3" fill="url(#day)"/>`;
+  [0, ...midnight].forEach((m, i, all) => { const room = x((all[i + 1] ?? SPAN) - m), date = local(m).date, t = [dayName(date), weekday(date).slice(0, 3)].find(t => width(t, small ? 12.5 : 13.5, 600) + 3 < room); if (t) g += `<text class="name" x="${f(x(m))}" y="15">${t}</text>`; });
+  D.hours.forEach((r, h) => { const k = +r.t.slice(11, 13), X = x(h * 60); if (k % (small ? 12 : 6) || (small && !k) || (X > nx - 38 && X < nx + (small ? 90 : 100)) || X < 14 || X > W - 14) return; g += `<text class="tick" x="${f(X)}" y="46" text-anchor="middle">${k ? hourName(k) : small ? '' : '12am'}</text>`; });
+  const pw = 42; g += `<g class="tick"><rect x="${f(nx - pw / 2)}" y="34" width="${pw}" height="19" rx="6" fill="var(--foam)"/><text x="${f(nx)}" y="48" text-anchor="middle" style="fill:#0a2a3b;font-weight:700">Now</text></g>`;
+  g += `<text class="tick" x="${f(nx + pw / 2 + 7)}" y="48">Forecast</text>`;
+  put('axis', 54, g);
+  ticks = [...$('axis').querySelectorAll('.tick')].map(t => { const b = t.getBBox(); return [t, b.x - 4, b.x + b.width + 4]; });
 
-  // Swell: bars from the buoy, dashed line for the open coast it can't see
-  y = wb + (small ? 26 : 34);
-  const sh = small ? 52 : 64, sMax = Math.max(1.35, ...H72.flatMap(r => [r.height || 0, r.coast || 0])) * 1.1, sb = y + 16 + sh, sy = v => sb - v / sMax * sh;
-  g += `<text class="t" x="0" y="${y + 14}">Swell</text>`;
-  for (let k = 1; k < sMax; k++) g += grid(sy(k), `${k} m`);
-  g += `<path d="M0 ${sb}H${W}" stroke="var(--quiet)"/>`;
-  H72.forEach((r, h) => { if (r.height != null) g += bar(h, sy(r.height), sb, 'var(--wave)', r.past); });
-  const coast = H72.map((r, h) => r.coast == null ? null : `${(x(h) + step / 2).toFixed(1)} ${sy(r.coast).toFixed(1)}`).filter(Boolean);
-  if (coast.length) g += `<path d="M${coast.join('L')}" fill="none" stroke="var(--surface)" stroke-width="4"/><path d="M${coast.join('L')}" fill="none" stroke="var(--ink)" stroke-width="1.500" stroke-dasharray="4 3"/>
-    <text x="${W}" y="${sy(Math.max(...H72.slice(small ? 48 : 60).map(r => r.coast || 0))) - 6}" text-anchor="end">Ocean Beach</text>`;
-  for (let h = 3; h < 72; h += small ? 12 : 6) { const p = H72[h].period; g += `<text x="${x(h) + step / 2}" y="${sb + 14}" text-anchor="middle">${p ? n(p) + 's' : H72[h].height == null ? '' : 'chop'}</text>`; }
+  // Wind: bars are measured, the line is forecast
+  const ahead = D.hours.map((r, h) => [h * 60, r]).filter(([, r]) => !r.past);
+  const marks = STEP === 30 ? D.wind_marks.filter(k => k[0] <= now) : D.hours.map((r, h) => [h * 60, r.wind, r.wind_dir, r.level, r.past]).filter(k => k[4] && k[1] != null);
+  const wMax = Math.max(13, ...marks.map(k => k[1]), ...D.hours.map(r => r.wind || 0)), wh = small ? 88 : 124, wy = v => wh - v / wMax * (wh - 20);
+  g = `<defs><linearGradient id="lv" gradientUnits="userSpaceOnUse" x2="${W}">${ahead.filter(([, r]) => r.level).map(([m, r]) => `<stop offset="${(m / SPAN * 100).toFixed(2)}%" stop-color="${COLOUR[r.level]}"/>`).join('')}</linearGradient></defs>${rule(wh)}`;
+  const step = wMax > 45 ? 20 : 10;
+  for (let k = step; k < wMax - 1; k += step) g += `<path d="M0 ${f(wy(k))}H${W}" stroke="var(--hair)"/>`;
+  for (const k of marks) g += bar(k[0], wy(k[1]), wh, COLOUR[k[3]]);
+  const line = [...(D.wind && D.wind.speed != null ? [[nx, wy(D.wind.speed)]] : []), ...ahead.filter(([, r]) => r.wind != null).map(([m, r]) => [x(m), wy(r.wind)])];
+  if (line.length > 1) { const s = smooth(line); g += `<path d="${s}V${wh}H${f(line[0][0])}Z" fill="var(--foam)" opacity=".07"/><path d="${s}" fill="none" stroke="url(#lv)" stroke-width="2.250"/>`; }
+  g += `<path d="M0 ${wh + .5}H${W}" stroke="var(--hair)"/>`;
+  const scale = (y, text) => edge > 66 ? `<text x="-10" y="${f(y + 4)}" text-anchor="end">${text}</text>` : `<text class="halo" x="${W}" y="${f(y - 4)}" text-anchor="end">${text}</text>`;
+  for (let k = step; k < wMax - 1; k += step) g += scale(wy(k), `${k}${k === step ? ' knots' : ''}`);
+  const peak = marks.reduce((a, k) => k[1] > (a ? a[1] : 8) ? k : a, null);
+  if (peak && x(peak[0]) > 12) g += `<text class="name" x="${f(x(peak[0]) + slot / 2)}" y="${f(wy(peak[1]) - 6)}" text-anchor="middle">${n(peak[1])}</text>`;
+  // Arrows, then the direction in words wherever it held
+  const every = small ? 4 : 2, ay = wh + (small ? 15 : 19);
+  for (let h = 0; h + every <= D.hours.length; h += every) {
+    const rows = D.hours.slice(h, h + every).filter(r => r.wind != null && r.wind_dir != null), sum = rows.reduce((a, r) => a + r.wind, 0);
+    if (!rows.length) continue;
+    const u = rows.reduce((a, r) => a + r.wind * Math.sin(r.wind_dir * Math.PI / 180), 0), v = rows.reduce((a, r) => a + r.wind * Math.cos(r.wind_dir * Math.PI / 180), 0);
+    const kn = sum / rows.length, cx = f(x((h + every / 2) * 60)), dim = rows[0].past ? 1 : .55;
+    g += kn < 1.5 || Math.hypot(u, v) < sum * .5 ? `<circle cx="${cx}" cy="${ay}" r="3" fill="none" stroke="var(--mist)" stroke-width="1.500" opacity="${dim}"/>`
+      : `<path d="${DART}" transform="translate(${cx} ${ay}) rotate(${f(Math.atan2(u, v) * 180 / Math.PI + 180)}) scale(${(small ? .58 : .72) + Math.min(kn, 25) / 25 * (small ? .3 : .5)})" fill="var(--foam)" opacity="${dim}"/>`;
+  }
+  const sy0 = wh + (small ? 32 : 40), fs = small ? 11.5 : 13;
+  for (const s of D.shifts) {
+    const a = x(s.past ? s.from : Math.max(s.from, now)), b = x(s.past ? Math.min(s.to, now) : s.to), room = b - a - 7, i = NAMES.indexOf(s.word);
+    if (s.to - s.from < 120) continue;     // passing through on the way round: the arrows show that
+    const angle = `${Math.round(s.deg) % 360}°`, say = (s.word ? [`${cap(s.word)} ${angle}`, `${LETTERS[i]} ${angle}`, LETTERS[i]] : ['Light and shifty', 'Shifty']).find(t => width(t, fs, 600) <= room);
+    if (say) g += `<g opacity="${s.past ? 1 : .62}"><path d="M${f(a + .5)} ${sy0 + 16}V${sy0}H${f(b - 3)}" fill="none" stroke="var(--mist)" stroke-opacity=".55"/><text x="${f(a + 6)}" y="${sy0 + 15}" style="font-size:${fs}px;font-weight:600;fill:var(--${s.word ? 'foam' : 'mist'})">${say}</text></g>`;
+  }
+  put('wind', sy0 + 20, g + nowLine(wh));
+
+  // Swell: the buoy's readings as bars, brighter for a longer gap, and the forecast's size on the beach
+  const sMax = Math.max(1.15, ...D.swell_marks.map(k => k[1]), ...D.hours.flatMap(r => [r.height || 0, r.surf || 0])), sh = small ? 70 : 92, sy = v => sh - v / sMax * (sh - 18);
+  g = rule(sh) + `<path d="M0 ${f(sy(1))}H${W}" stroke="var(--hair)"/>`;
+  const seen = D.swell_marks.filter(k => k[0] <= now);
+  for (const [m, metres] of STEP === 30 ? seen : D.hours.map((r, h) => [h * 60 + 30, r.past ? r.height : null])) if (metres != null) g += bar(m - STEP / 2, sy(metres), sh, shade(gapAt(m)));
+  const sw = [...(D.waves ? [[nx, sy(D.waves.height)]] : []), ...ahead.filter(([, r]) => r.height != null).map(([m, r]) => [x(m), sy(r.height)])];
+  if (sw.length > 1) { const s = smooth(sw); g += `<path d="${s}V${sh}H${f(sw[0][0])}Z" fill="var(--wave)" opacity=".2"/><path d="${s}" fill="none" stroke="var(--wave)" stroke-width="2.250"/>`; }
+  const surf = D.hours.map((r, h) => r.surf == null ? null : [x(h * 60), sy(r.surf)]).filter(Boolean);
+  g += `<path d="${smooth(surf)}" fill="none" stroke="var(--foam)" stroke-width="1.750"/><path d="M0 ${sh + .5}H${W}" stroke="var(--hair)"/>${edge > 66 ? scale(sy(1), '1 metre') : ''}`;
+  const here = surf.reduce((a, p) => Math.abs(p[0] - nx) < Math.abs(a[0] - nx) ? p : a, [1e9, 0]), size = D.hours[Math.floor(now / 60)].surf;
+  const sizes = [...(size == null ? [] : [[here[1], size]]), ...(D.waves ? [[sy(D.waves.height), D.waves.height]] : [])].sort((a, b) => a[0] - b[0]);
+  sizes.forEach(([y, v], i) => { g += `<text class="name halo" x="${f(nx + 6)}" y="${f(i ? Math.max(y - 7, Math.min(sizes[0][0] + 9, sh - 3)) : y - 7)}">${n(v, 1)} m</text>`; });
+  const block = small ? 12 : 6;
+  for (let h = 0; h < D.hours.length;) {   // the usual gap in each quarter (or half) of the day
+    const k = +D.hours[h].t.slice(11, 13), end = Math.min(D.hours.length, h + block - k % block), from = h * 60, to = end * 60;
+    const gaps = seen.filter(s => s[0] >= from && s[0] < to).map(s => s[2]), ps = gaps.length ? gaps : D.hours.slice(h, end).map(r => r.height == null ? undefined : r.period).filter(p => p !== undefined);
+    const say = !ps.length ? '' : middle(ps) ? `${n(middle(ps))} s` : 'chop';
+    if (x(to - from) > 26) g += `<text x="${f(x((from + to) / 2))}" y="${sh + 16}" text-anchor="middle" ${from > now ? 'opacity=".78"' : ''}>${say}</text>`;
+    h = end;
+  }
+  put('swell', sh + 20, g + nowLine(sh));
 
   // Tide
-  y = sb + (small ? 24 : 32);
-  const th = small ? 26 : 34, tb = y + 26 + th, ty = v => tb - v / 2.1 * th;
-  if (D.tide_curve.length) {
-    const c = D.tide_curve.map((p, i) => `${(i * step / 2).toFixed(1)} ${ty(p.h).toFixed(1)}`).join('L');
-    g += `<text class="t" x="0" y="${y + 14}">Tide</text><path d="M0 ${tb}L${c}L${W} ${tb}Z" fill="var(--wave)" opacity=".14"/><path d="M${c}" fill="none" stroke="var(--wave)" stroke-width="2"/>`;
-    let lastX = -99;
-    D.tide_events.forEach(e => { const ex = x(at(e.time) ?? -9), lx = Math.min(Math.max(ex, small ? 51 : 60), W - 24); if (ex >= 0 && e.type === 'high' && lx - lastX > 44) g += `<text x="${lastX = lx}" y="${ty(e.height) - 6}" text-anchor="middle">${clock(e.time)}</text>`; });
+  const th = small ? 30 : 38, ty = v => th + 14 - v / 2.1 * th;
+  if (D.tide_curve.length > 1) {
+    const s = smooth(D.tide_curve.map((p, i) => [x(i * 30), ty(p.h)]));
+    g = `${rule(th + 14)}<path d="${s}V${th + 14}H0Z" fill="var(--wave)" opacity=".13"/><path d="${s}" fill="none" stroke="var(--wave)" stroke-width="1.750"/>`;
+    for (const e of D.tide_events) { const X = x(off(e.time)), t = clock(e.time), half = width(t, small ? 11.5 : 12.5) / 2; if (e.type === 'high' && X > half && X < W - half) g += `<text class="halo" x="${f(X)}" y="${f(ty(e.height) - 6)}" text-anchor="middle">${t}</text>`; }
+    put('tide', th + 15, nowLine(th + 14) + g);
   }
 
-  // Beaches
-  y = tb + (small ? 12 : 18);
-  g += `<text class="t" x="0" y="${y + 14}">Beaches</text>`; y += 20;
-  for (const s of D.spots) {
-    g += `<text x="0" y="${y + 11}">${s.name}</text>`; y += 16;
-    for (let h = 0; h < 72;) {
-      const st = H72[h].spots[s.id], past = H72[h].past; let e = h; while (e < 72 && H72[e].spots[s.id] === st && H72[e].past === past) e++;
-      g += COLOUR[st] ? `<rect x="${x(h) + .5}" y="${y}" width="${x(e) - x(h) - 1}" height="10" rx="3" fill="${COLOUR[st]}" opacity="${past ? 1 : .75}"/>`
-        : `<rect x="${x(h)}" y="${y + 4}" width="${x(e) - x(h)}" height="2" fill="var(--quiet)" opacity="${st ? 1 : .5}"/>`;
+  // Beaches: only the ones with something in this picture
+  const has = D.spots.filter(s => D.hours.some(r => RATING[r.spots[s.id]])), quiet = D.spots.filter(s => !has.includes(s));
+  g = ''; let y = 4;
+  for (const s of has) {
+    g += `<text class="name" x="0" y="${y + 12}">${s.name}</text><path d="M0 ${y + 27}H${W}" stroke="var(--hair)"/>`;
+    for (let h = 0; h < D.hours.length;) {
+      const st = D.hours[h].spots[s.id], past = D.hours[h].past; let e = h; while (e < D.hours.length && D.hours[e].spots[s.id] === st && D.hours[e].past === past) e++;
+      if (COLOUR[st]) g += `<rect x="${f(x(h * 60) + 1)}" y="${y + 20}" width="${f(x((e - h) * 60) - 2)}" height="14" rx="4" fill="${COLOUR[st]}" ${past ? '' : 'fill-opacity=".45"'}/>`;
       h = e;
     }
-    y += 15;
+    y += 42;
   }
-  for (let h = 6; h < 72; h += 6) if (h % 24) g += `<text x="${x(h)}" y="${y + 14}" text-anchor="middle">${hourName(h % 24)}</text>`;
-  const H = y + 20, edge = y;
-  let back = '', from = 0;
-  D.sun.forEach(([rise, down]) => { back += `<rect x="${x(from)}" width="${x(at(rise)) - x(from)}" height="${edge}" fill="var(--night)"/>`; from = at(down); });
-  back += `<rect x="${x(from)}" width="${W - x(from)}" height="${edge}" fill="var(--night)"/>`;
-  for (const h of [24, 48]) back += `<path d="M${x(h)} 0V${edge}" stroke="var(--quiet)"/>`;
-  const nx = x(live), flip = nx > W - 40;
-  $('plot').innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-hidden="true">${back}<rect id="cur" width="${step}" height="${edge}" fill="var(--ink)" opacity="0"/>${g}
-    <path d="M${nx} ${small ? 18 : 0}V${edge}" stroke="var(--ink)" stroke-width="1.500"/><text x="${nx + (flip ? -5 : 5)}" y="${small ? 30 : 12}" text-anchor="${flip ? 'end' : 'start'}" style="fill:var(--ink);font-weight:750">Now</text></svg><div id="tip" hidden></div>`;
-  if (hour != null) point(hour);
+  put('beach', has.length ? y : 1, g);
+  $('s-beach').textContent = has.length ? (quiet.length ? `Green is potential, amber is maybe. Nothing at ${quiet.map(s => s.name).join(' or ')}.` : 'Green is potential, amber is maybe.') : 'Nothing lined up in these three days.';
+  const turns = D.tide_events.filter(e => off(e.time) > now).slice(0, 2).map(e => `${e.type} at ${clock(e.time)}`);
+  $('s-tide').textContent = turns.length ? `${cap(turns.join(', then '))}.` : '';
+  $('s-wind').textContent = D.story.wind; $('s-swell').textContent = D.story.swell;
+  const later = D.later.filter(d => d.text !== 'nothing lining up');
+  $('later').textContent = whole(later.map(d => `${d.day}: ${d.text}.`).join(' '));
+  if (spot != null) point(snap(spot));
 }
 
-function describe(h) {
-  const r = D.hours[h], i = D.tide_curve[h * 2], good = D.spots.filter(s => RATING[r.spots[s.id]]).map(s => `${RATING[r.spots[s.id]]}: ${s.name}.`);
-  const wind = r.wind == null ? 'No wind reading.' : `${n(r.wind)} knots, ${r.wind_text}${r.expected != null ? `. Forecast was ${n(r.expected)}` : ''}.`;
-  const swell = r.height == null ? 'No buoy reading.' : r.period ? `Swell ${n(r.height, 1)} m, ${n(r.period)} seconds.` : `Chop ${n(r.height, 1)} m.`;
-  return [`${DAYS[Math.floor(h / 24)]} ${hourName(h % 24)}`, [wind, swell, i ? `Tide ${n(i.h, 1)} m.` : '', ...good].filter(Boolean).join(' ')];
-}
-function point(h) {
-  hour = h;
-  const tip = $('tip'), cur = $('cur'), W = $('plot').clientWidth;
-  if (h == null) { tip.hidden = true; cur.setAttribute('opacity', 0); return; }
-  const [when, text] = describe(h), cx = (h + .5) * W / 72;
-  cur.setAttribute('x', h * W / 72); cur.setAttribute('opacity', .18);
-  tip.hidden = false; tip.innerHTML = `<b>${when}</b>${text}`;
-  tip.style.left = `${cx < W / 2 ? Math.min(cx + 14, W - tip.offsetWidth) : Math.max(cx - 14 - tip.offsetWidth, 0)}px`;
-  $('plot').setAttribute('aria-valuenow', h); $('plot').setAttribute('aria-valuetext', `${when}. ${text}`);
+function point(m) {      // m: a moment from snap(), or null to go back to now
+  spot = m;
+  const plot = $('plot'), chips = ['time', 'wind', 'swell', 'tide'].map(k => $('c-' + k)), v = show(m);
+  plot.classList.toggle('scrub', m != null);
+  $('cur').hidden = m == null; chips.forEach(c => { c.hidden = m == null; });
+  $('play').style.visibility = m == null || playing ? '' : 'hidden';
+  if (m == null) return ticks.forEach(([t]) => { t.style.opacity = ''; });
+  const W = plot.clientWidth, X = m / SPAN * W;
+  $('cur').style.left = `${X}px`;
+  const wind = v.kn == null ? 'No reading' : v.kn < .5 || v.dir == null ? 'No wind' : `${arrow(v.dir, 17)}${compass(v.dir)} · ${knots(v.kn)}`;
+  const swell = v.height == null ? 'No reading' : `${n(v.height, 1)} m · ${v.period ? n(v.period) + ' s' : 'chop'}`;
+  chips[0].textContent = v.when; chips[1].innerHTML = wind; chips[2].textContent = swell; chips[3].textContent = v.tide == null ? '–' : `${n(v.tide, 1)} m`;
+  const wide = chips.map(c => c.offsetWidth);
+  const left = wide.map(w => Math.max(0, Math.min(W - w, X - w / 2)));
+  chips.forEach((c, j) => { c.style.left = `${left[j]}px`; });
+  ticks.forEach(([t, a, b]) => { t.style.opacity = a < left[0] + wide[0] && b > left[0] ? 0 : ''; });      // nothing half hidden behind the time
+  const good = D.spots.filter(s => RATING[v.spots[s.id]]).map(s => `${RATING[v.spots[s.id]]} at ${s.name}.`).join(' ');
+  plot.setAttribute('aria-valuenow', Math.floor(m / 60));
+  plot.setAttribute('aria-valuetext', `${v.when}. Wind ${v.kn == null ? 'unknown' : `${compass(v.dir)}, ${knots(v.kn)}`}. Swell ${swell}. Tide ${n(v.tide, 1)} m. ${good}`);
 }
 
 /* ── Wind map ────────────────────────────────────────────────────────────── */
+const K = 540 / .585, X = lo => (lo - 176.7) * K * .771, Y = la => (-39.29 - la) * K;
+let stations = [], flowing = false, view = { x: 0, w: 440, k: 1 };
+function frame() {      // the bay lines up with the left of the page, and the sea runs off the right
+  const box = $('map').getBoundingClientRect(), k = box.height / 540, w = box.width / k;
+  view = { k, w, x: w < 480 ? (440 - w) / 2 : -$('plot').getBoundingClientRect().left / k };
+  for (const id of ['map', 'labels']) $(id).setAttribute('viewBox', `${f(view.x)} 0 ${f(w)} 540`);
+}
+const PLACES = [['Awatoto', -39.545, 176.921, 11, 5], ['Cape Kidnappers', -39.645, 177.094, 8, -9], ['Ocean Beach', -39.742, 177.014, 11, 5], ['Waimārama', -39.812, 176.994, 11, 5]].map(([name, la, lo, dx, dy]) =>
+  `<circle cx="${f(X(lo))}" cy="${f(Y(la))}" r="3.500" fill="var(--soft)"/><text class="place" x="${f(X(lo) + dx)}" y="${f(Y(la) + dy)}">${name}</text>`).join('');
 async function drawMap() {
-  const H = 540, lon0 = 176.7, lat0 = -39.29, k = H / .585, X = lo => (lo - lon0) * k * .771, Y = la => (lat0 - la) * k;
-  let g = `<path d="M-20 ${H + 60}L${COAST.map(([lo, la]) => `${X(lo).toFixed(1)} ${Y(la).toFixed(1)}`).join('L')}L-20-900Z" fill="var(--land)"/>`;
-  for (const [name, la, lo, dx, dy] of [['Awatoto', -39.545, 176.921, 12, 5], ['Cape Kidnappers', -39.645, 177.094, 8, -8], ['Ocean Beach', -39.742, 177.014, 12, 5], ['Waimārama', -39.812, 176.994, 12, 5]])
-    g += `<circle cx="${X(lo)}" cy="${Y(la)}" r="4" fill="var(--soft)"/><text class="place" x="${X(lo) + dx}" y="${Y(la) + dy}">${name}</text>`;
-  if (!$('map').innerHTML) $('map').innerHTML = g;
-  let list;
-  try { list = (await fetch('/api/winds').then(r => { if (!r.ok) throw 0; return r.json(); })).stations; }
-  catch { $('stations').innerHTML = '<li>The wind stations aren\'t answering. This tries again in a few minutes.</li>'; return; }
-  const label = { port: [26, 24], tangoio: [30, -22], temata: [-34, 40] };
-  for (const s of list) {
-    const x = X(s.at[1]), y = Y(s.at[0]), len = 26 + Math.min(s.speed, 35) * 1.5, stale = Date.now() - new Date(s.observed_at) > 54e5;
-    const [dx, dy] = label[s.id], ridge = s.id === 'temata', anchor = dx < 0 ? 'middle' : 'start';
-    g += `<g opacity="${stale ? .5 : 1}" class="${ridge ? 'onland' : ''}"><g transform="translate(${x} ${y}) rotate(${s.direction + 180})"><path d="M0 ${-len / 2}l11 15h-7v${len - 15}h-8V${-len / 2 + 15}h-7z" fill="${ridge ? 'var(--ink)' : COLOUR[s.level]}" stroke="var(--surface)" stroke-width="2" paint-order="stroke"/></g>
-      <text x="${x + dx}" y="${y + dy}" text-anchor="${anchor}" font-weight="750">${n(s.speed)} knots</text><text class="place" x="${x + dx}" y="${y + dy + 19}" text-anchor="${anchor}">${s.name}</text></g>`;
+  if (!$('map').innerHTML) {
+    $('map').innerHTML = `<path d="M-3000 600L${COAST.map(([lo, la]) => `${f(X(lo))} ${f(Y(la))}`).join('L')}L-3000-900Z" fill="var(--land)"/>`;
+    $('labels').innerHTML = PLACES;
   }
-  $('map').innerHTML = g;
-  $('stations').innerHTML = list.map(s => `<li><b>${s.name}:</b> ${n(s.speed)} knots from the ${s.from}${s.id === 'temata' ? ', up high' : ''}. <span class="soft">${cap(ago(s.observed_at))}</span></li>`).join('');
+  try { stations = (await fetch('/api/winds').then(r => { if (!r.ok) throw 0; return r.json(); })).stations; }
+  catch { if (!stations.length) $('stations').innerHTML = '<tr><td>The wind stations aren\'t answering. This tries again in a few minutes.</td></tr>'; return; }
+  const label = { port: [24, 1, 'start'], tangoio: [24, 1, 'start'], temata: [0, -44, 'middle'] };
+  $('labels').innerHTML = PLACES + stations.map(s => {
+    const x = X(s.at[1]), y = Y(s.at[0]), stale = Date.now() - new Date(s.observed_at) > 54e5, [dx, dy, side] = label[s.id] || label.port;
+    return `<g ${s.id === 'temata' ? 'class="onland"' : ''} opacity="${stale ? .5 : 1}"><circle cx="${f(x)}" cy="${f(y)}" r="17" fill="${s.id === 'temata' ? 'var(--soft)' : COLOUR[s.level]}"/><path d="${DART}" transform="translate(${f(x)} ${f(y)}) rotate(${s.direction + 180}) scale(1.05)" fill="${s.id === 'temata' ? 'var(--page)' : '#06283a'}"/>
+      <text x="${f(x + dx)}" y="${f(y + dy)}" text-anchor="${side}">${compass(s.direction)}</text><text class="place" x="${f(x + dx)}" y="${f(y + dy + 18)}" text-anchor="${side}">${s.name}, ${knots(s.speed)}</text></g>`;
+  }).join('');
+  $('stations').innerHTML = stations.map(s => `<tr><td>${arrow(s.direction, 26)}</td><td><b>${compass(s.direction)}</b><br><span class="soft">${knots(s.speed)}</span></td><td>${s.name}<br><span class="soft">${ago(s.observed_at)}</span></td></tr>`).join('');
+  flow();
+}
+
+// Streaks drifting the way the wind blows, blended between the stations and faster in more wind.
+function flow() {
+  const canvas = $('flow'), c = canvas.getContext('2d');
+  if (!stations.length) return;
+  const scale = Math.min(devicePixelRatio || 1, 2) * view.k, right = view.x + view.w;
+  canvas.width = view.w * scale; canvas.height = 540 * scale; c.setTransform(scale, 0, 0, scale, -view.x * scale, 0);
+  const points = stations.map(s => ({ x: X(s.at[1]), y: Y(s.at[0]), u: -Math.sin(s.direction * Math.PI / 180) * s.speed, v: Math.cos(s.direction * Math.PI / 180) * s.speed }));
+  const wind = (x, y) => { let u = 0, v = 0, w = 0; for (const p of points) { const q = 1 / ((p.x - x) ** 2 + (p.y - y) ** 2 + 900); u += p.u * q; v += p.v * q; w += q; } return [u / w, v / w]; };
+  const born = () => ({ x: view.x + Math.random() * view.w, y: Math.random() * 540, life: 40 + Math.random() * 110 });
+  const drift = Array.from({ length: Math.round(view.w / 4) }, born);
+  c.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--streak'); c.lineWidth = 1.2; c.lineCap = 'round';
+  const step = () => drift.forEach((p, i) => {
+    const [u, v] = wind(p.x, p.y), s = Math.hypot(u, v) || 1, d = .25 + s * .075, x = p.x + u / s * d, y = p.y + v / s * d;
+    c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(x, y); c.stroke();
+    p.x = x; p.y = y; if (--p.life < 0 || x < view.x - 5 || x > right + 5 || y < -5 || y > 545) drift[i] = born();
+  });
+  const fade = () => { c.globalCompositeOperation = 'destination-out'; c.fillStyle = 'rgba(0, 0, 0, .05)'; c.fillRect(view.x, 0, view.w, 540); c.globalCompositeOperation = 'source-over'; };
+  for (let i = 0; i < 45; i++) { fade(); step(); }
+  if (still.matches) return;
+  if (flowing) cancelAnimationFrame(flowing);
+  let seen = false, last = 0;
+  if (canvas.watch) canvas.watch.disconnect();
+  canvas.watch = new IntersectionObserver(([e]) => { const was = seen; seen = e.isIntersecting; if (seen && !was) flowing = requestAnimationFrame(tick); });
+  canvas.watch.observe(canvas);
+  function tick(t) {
+    if (!seen) return;
+    if (t - last > 30) { last = t; fade(); step(); }
+    flowing = requestAnimationFrame(tick);
+  }
 }
 
 /* ── Tucked away ─────────────────────────────────────────────────────────── */
 function drawMore() {
-  const tick = '<svg viewBox="0 0 20 20" aria-label="Yes"><path d="M3 11l5 5L17 5" fill="none" stroke="var(--good)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  const cross = '<svg viewBox="0 0 20 20" aria-label="No"><path d="M5 5l10 10M15 5L5 15" stroke="var(--bad)" stroke-width="3" stroke-linecap="round"/></svg>';
+  const tick = '<svg viewBox="0 0 20 20" aria-label="Yes"><path d="M3 11l5 5L17 5" fill="none" stroke="var(--tick)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const cross = '<svg viewBox="0 0 20 20" aria-label="No"><path d="M5 5l10 10M15 5L5 15" stroke="var(--cross)" stroke-width="3" stroke-linecap="round"/></svg>';
   $('needs').innerHTML = D.spots.map(s => `<div><h3>${s.name}: ${s.now.label.toLowerCase()} now</h3><ul>${s.now.checks.map(c => `<li>${c.ok ? tick : cross}<span>${c.need}<span>Now: ${c.detail}</span></span></li>`).join('')}</ul><p>${s.watch}</p></div>`).join('');
-  $('table').innerHTML = `<table><thead><tr><th>Hour</th><th>Wind (knots)</th><th>Forecast was</th><th>Wind from</th><th>Swell (m)</th><th>Seconds</th><th>Ocean Beach (m)</th><th>Tide (m)</th>${D.spots.map(s => `<th>${s.name}</th>`).join('')}</tr></thead><tbody>${D.hours.map((r, h) => {
-    const from = r.wind_dir == null ? '–' : ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(r.wind_dir / 45) % 8], t = D.tide_curve[h * 2];
-    return `<tr><td>${DAYS[Math.floor(h / 24)]} ${hourName(h % 24)}</td><td>${n(r.wind)}</td><td>${n(r.expected)}</td><td>${from}</td><td>${n(r.height, 1)}</td><td>${n(r.period)}</td><td>${n(r.coast, 1)}</td><td>${n(t && t.h, 1)}</td>${D.spots.map(s => `<td>${RATING[r.spots[s.id]] || (r.spots[s.id] ? 'Not likely' : '–')}</td>`).join('')}</tr>`;
-  }).join('')}</tbody></table>`;
+  $('table').innerHTML = `<table><thead><tr><th>Hour</th><th>Wind from</th><th>Knots</th><th>Forecast was</th><th>Swell (m)</th><th>Seconds</th><th>On the beach (m)</th><th>Tide (m)</th>${D.spots.map(s => `<th>${s.name}</th>`).join('')}</tr></thead><tbody>${D.hours.map((r, h) =>
+    `<tr><td>${dayName(r.t.slice(0, 10))} ${hourName(+r.t.slice(11, 13))}</td><td>${compass(r.wind_dir) || '–'}</td><td>${n(r.wind)}</td><td>${n(r.expected)}</td><td>${n(r.height, 1)}</td><td>${n(r.period)}</td><td>${n(r.surf, 1)}</td><td>${n(tideAt(h * 60), 1)}</td>${D.spots.map(s => `<td>${RATING[r.spots[s.id]] || (r.spots[s.id] ? 'Not likely' : '–')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
 /* ── Load and listen ─────────────────────────────────────────────────────── */
@@ -354,28 +587,45 @@ async function load() {
     if (!r.ok) throw new Error(r.status);
     D = await r.json();
   } catch (e) {
-    if (!D) { $('title').textContent = 'Can\'t reach the tracker right now'; $('detail').textContent = 'It may be waking up. This page tries again every minute.'; }
+    if (D) age(); else { $('title').textContent = 'Can\'t reach the tracker right now'; $('detail').textContent = 'It may be waking up. This page tries again every minute.'; }
     timer = setTimeout(load, 6e4);
     return;
   }
-  D.loaded = Date.now();
-  drawTop(); drawPlot(); drawMore(); drawMap();
+  document.body.classList.remove('wait');
+  D.loaded = Date.now(); T0 = +new Date(D.start); SPAN = (new Date(D.end) - T0) / 6e4;
+  drawTop(); fit(); drawMore(); drawMap();
+  $('play').hidden = false;
   timer = setTimeout(load, D.forecast_ok ? 3e5 : 65e3);
 }
-const plot = $('plot'), hourFrom = e => { const r = plot.getBoundingClientRect(); return Math.max(0, Math.min(71, Math.floor((e.clientX - r.left) / r.width * 72))); };
-for (const ev of ['pointerdown', 'pointermove']) plot.addEventListener(ev, e => { if (D) { const h = hourFrom(e); if (h !== hour) point(h); } });
-plot.addEventListener('pointerleave', e => { if (D && e.pointerType === 'mouse') point(null); });
-document.addEventListener('pointerdown', e => { if (D && !plot.contains(e.target)) point(null); });
+// Run the last two days through, a bar at a time, to watch the wind swing.
+function play(on) {
+  clearInterval(playing); playing = null;
+  $('play').classList.toggle('on', on); $('play').textContent = on ? 'Stop' : 'Play 2 days';
+  if (!on) return point(null);
+  let m = STEP / 2;
+  playing = setInterval(() => { if (m < barsEnd()) { point(m); m += STEP; } else play(false); }, STEP * 3);
+}
+$('play').addEventListener('click', () => play(!playing));
+const plot = $('plot');
+for (const ev of ['pointerdown', 'pointermove']) plot.addEventListener(ev, e => {
+  if (!D) return;
+  if (playing) play(false);
+  const r = plot.getBoundingClientRect(), m = snap((e.clientX - r.left) / r.width * SPAN);
+  if (m !== spot) point(m);
+});
+plot.addEventListener('pointerleave', e => { if (D && !playing && e.pointerType === 'mouse') point(null); });
+document.addEventListener('pointerdown', e => { if (D && !playing && spot != null && !plot.contains(e.target)) point(null); });
 plot.addEventListener('keydown', e => {
-  const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+  const d = { ArrowRight: 60, ArrowUp: 60, ArrowLeft: -60, ArrowDown: -60 }[e.key];
   if (!D || (!d && e.key !== 'Escape')) return;
-  e.preventDefault(); point(d ? Math.max(0, Math.min(71, (hour ?? Math.floor(at(D.now))) + d)) : null);
+  e.preventDefault(); if (playing) play(false);
+  point(d ? snap((spot ?? off(D.now)) + d) : null);
 });
 // Coming back to the page after a while: fetch the latest straight away.
 document.addEventListener('visibilitychange', () => { if (!document.hidden && D && Date.now() - D.loaded > 9e4) load(); });
-let lastW = innerWidth;
-addEventListener('resize', () => { if (D && innerWidth !== lastW) { lastW = innerWidth; drawScene(); drawPlot(); } });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', flow);
 load();
+document.fonts.addEventListener('loadingdone', fit);        // letters change width when the font lands
 </script>
 </body>
 </html>
